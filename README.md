@@ -84,6 +84,57 @@ python tools/validate_catalog.py assets/catalogs/hyg_v42_tycho2_400k.bin
 
 Expanded files (`assets/catalogs/hyg_v42_tycho2_250k.bin`, `hyg_v42_tycho2_400k.bin`, and `assets/data/hyg_v42_tycho2_400k.csv.gz`) combine HYG CC BY-SA 4.0 data with Tycho-2 data under **CC BY-NC 3.0 IGO (NonCommercial restriction)** — they are not CC BY-SA-only. See [DATA_LICENSE.txt](DATA_LICENSE.txt) and [tools/README.md](tools/README.md).
 
+## Procedural Catalog Generation (TheStarsGenerate)
+
+`TheStarsGenerate` is a native CLI (`tools/generate_catalog.cpp`, CMake target `TheStarsGenerate`) that loads a complete versioned JSON generation recipe, runs the deterministic C17 procedural generator, and writes a checked `STRC` v6 catalog atomically.
+
+Syntax and exit codes:
+
+```text
+TheStarsGenerate <recipe.json> <output.bin> [--overwrite]
+```
+
+- Exit `0` on success; prints `Generated <count> stars to <output.bin>` on stdout.
+- Exit `1` on recipe load/validation failure, generation failure, missing output parent directory, or I/O/overwrite failure; actionable errors go to stderr.
+- Exit `2` on usage errors (wrong argument count, unknown flag, or empty paths); usage line goes to stderr.
+- Without `--overwrite`, an existing output file is preserved and the command fails with exit `1`. Parent directories are never created automatically.
+- Generated catalogs have `50,000` stars, `128` heroes, and `STRC` v6 header flags `6` (`HasCustomName` + `IsProcedural`, `ReadOnly` clear) for `assets/config/default.recipe.json`.
+
+Recipe files (`assets/config/recipe.schema.json`, `assets/config/default.recipe.json`) are JSON with root keys `schemaVersion` (`1`), `algorithmVersion` (`1`), and `settings`. `settings` contains all 22 `generation.*` descriptor IDs (such as `generation.algorithmVersion`, `generation.seed`, `generation.count`) with no missing or unknown keys. Only schema version 1 and algorithm version 1 are accepted; unsupported versions return an explicit error rather than migrating or applying defaults.
+
+Run from the repository root in Git Bash (creates an isolated `build/procedural` build tree and writes `build/user_procedural.bin`; the first configure downloads the pinned nlohmann/json commit once):
+
+```bash
+CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
+"$CMAKE" --preset windows-msvc -B build/procedural
+"$CMAKE" --build build/procedural --config Release --target TheStarsGenerate
+./build/procedural/Release/TheStarsGenerate.exe assets/config/default.recipe.json build/user_procedural.bin --overwrite
+python tools/validate_catalog.py build/user_procedural.bin
+```
+
+Expected output ends with:
+
+```text
+Generated 50000 stars to build/user_procedural.bin
+Validation passed: build/user_procedural.bin (50000 stars).
+```
+
+### Offline / vendored nlohmann/json builds
+
+nlohmann/json is pinned to commit `55f93686c01528224f448c19128836e7df245f72` (`v3.12.0`) via CMake `FetchContent` and used privately by Infrastructure only. To build without network access, point `FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON` at a local nlohmann/json checkout at that commit (containing `include/nlohmann/json.hpp`) and set `FETCHCONTENT_FULLY_DISCONNECTED=ON`:
+
+```bash
+CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
+"$CMAKE" --preset windows-msvc -B build/procedural-offline \
+  -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON="C:/path/to/nlohmann-json" \
+  -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+"$CMAKE" --build build/procedural-offline --config Release --target TheStarsGenerate
+./build/procedural-offline/Release/TheStarsGenerate.exe assets/config/default.recipe.json build/user_procedural.bin --overwrite
+python tools/validate_catalog.py build/user_procedural.bin
+```
+
+`FETCHCONTENT_FULLY_DISCONNECTED=ON` performs no download or update step; use it with `FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON` (or only after the build directory has already populated the dependency). To share one downloaded checkout across multiple build directories, set `-DFETCHCONTENT_BASE_DIR=<shared-cache-dir>`.
+
 Release commands:
 
 ```bash
@@ -107,7 +158,7 @@ ctest --preset windows-msvc-release
 
 ## Dependencies
 
-Core has no third-party dependencies. The generator will use Dear ImGui `v1.93.1`; Infrastructure JSON will use nlohmann/json `v3.12.0`. Versions are recorded in `cmake/dependencies.cmake` and dependency acquisition will be pinned before those components are introduced.
+Core has no third-party dependencies. Infrastructure JSON persistence uses nlohmann/json `v3.12.0` pinned to immutable commit `55f93686c01528224f448c19128836e7df245f72` via FetchContent (header-only source population linked privately to Infrastructure; Core, Application, D3D11, and exported package targets never expose it). The generator will use Dear ImGui `v1.93.1`. Versions and pins are recorded in `cmake/dependencies.cmake`; offline source overrides (`FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON`, `FETCHCONTENT_FULLY_DISCONNECTED`) are described above.
 
 ## Licensing
 

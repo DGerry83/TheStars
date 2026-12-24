@@ -1,0 +1,28 @@
+{
+  "algorithmVersion": 1,
+  "schemaVersion": 1,
+  "settings": {
+    "generation.algorithmVersion": 1,
+    "generation.bandBoost": 0.0,
+    "generation.bandSharpness": 20.0,
+    "generation.bulgeHeight": 0.5,
+    "generation.bulgeIntensity": 5.0,
+    "generation.bulgeNoiseScale": 20.0,
+    "generation.bulgeNoiseStrength": 0.0,
+    "generation.bulgeSoftness": 0.0,
+    "generation.bulgeWidth": 0.5,
+    "generation.clustering": 0.6,
+    "generation.colorSaturation": 1.0,
+    "generation.count": 50000,
+    "generation.discFalloff": 3.0,
+    "generation.discFlatness": 0.85,
+    "generation.heroCount": 128,
+    "generation.magnitudeBias": 0.25,
+    "generation.mainSequenceStrength": 0.8,
+    "generation.maxMagnitude": 10.0,
+    "generation.minMagnitude": -1.0,
+    "generation.populationBias": 0.0,
+    "generation.redGiantFrequency": 0.05,
+    "generation.seed": 12345
+  }
+}

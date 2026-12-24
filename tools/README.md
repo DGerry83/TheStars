@@ -50,6 +50,59 @@ Remove temporary outputs after checking:
 rm -f build/doc_synthetic_limit2.bin build/doc_real_limit10000.bin
 ```
 
+## Native procedural catalog CLI (`TheStarsGenerate`)
+
+`TheStarsGenerate` (`tools/generate_catalog.cpp`) generates deterministic procedural `STRC` v6 catalogs from complete versioned JSON recipes using `ProceduralCatalogGenerator` and `StrcCatalogRepository` over `WindowsFileSystem`. Recipe JSON is parsed and validated in `JsonRecipeRepository` using nlohmann/json pinned in `cmake/dependencies.cmake` (Infrastructure only). Recipes validate with Core `GenerationSettingsValidator` before generation and before save.
+
+Syntax:
+
+```text
+TheStarsGenerate <recipe.json> <output.bin> [--overwrite]
+```
+
+| Item | Contract |
+|---|---|
+| Arguments | `<recipe.json>` input recipe path and `<output.bin>` output path are required. Optional `--overwrite` replaces an existing output. |
+| Exit codes | `0` success; `1` runtime failure (missing/unreadable/malformed/unsupported recipe, generation failure, missing parent folder, write/overwrite refusal); `2` usage error (including `--help` or extra flags). |
+| Stdout on success | Exact line `Generated <count> stars to <output.bin>` (path is the exact argument passed). |
+| Stderr on failure | Actionable error (field name and message where available, or `--overwrite` hint on existing output). |
+| Overwrite / folders | Existing output is left byte-identical when `--overwrite` is omitted. Parent directories are never created. Output is written via checked same-directory temp write, flush/close, and atomic replacement. |
+| Output metadata | Default recipe yields `50,000` stars, `128` heroes, `STRC` v6 header flags `6` (`HasCustomName` + `IsProcedural`, `ReadOnly` clear). Same complete recipe produces byte-identical output across clean processes and Debug/Release builds. |
+
+### Recipe JSON format
+
+- `assets/config/default.recipe.json`: default complete `GenerationRecipe` fixture (also copied byte-identically at `tests/data/default.recipe.json`).
+- `assets/config/recipe.schema.json`: JSON Schema Draft 2020-12 (`additionalProperties: false` at root and `settings`, canonical descriptor bounds for all 22 fields). Cross-field rules (`maxMagnitude > minMagnitude + 1.17`, `heroCount <= count / 4`, matching algorithm versions) are enforced by C++ `GenerationSettingsValidator` on every load and save.
+- Root keys: exactly `schemaVersion` (`1`), `algorithmVersion` (`1`), `settings`.
+- `settings` keys: all 22 `generation.*` descriptor IDs (for example `"generation.algorithmVersion"`, `"generation.seed"`, `"generation.count"`, `"generation.heroCount"`). Integer settings require JSON integer values; float settings accept JSON integer or float values and must be finite and within canonical bounds. No keys may be omitted or added.
+- Unsupported `schemaVersion` or `algorithmVersion` returns `UnsupportedVersion` (no migration or default-filling); malformed JSON, wrong types, unknown/missing fields, and out-of-range values return `InvalidSettings`.
+
+### Runnable `TheStarsGenerate` verification (Git Bash, from repository root)
+
+Online configure (fetches the exact pinned commit `55f93686c01528224f448c19128836e7df245f72` at configure time only; no network access during generation or tests):
+
+```bash
+CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
+"$CMAKE" --preset windows-msvc -B build/procedural
+"$CMAKE" --build build/procedural --config Release --target TheStarsGenerate
+./build/procedural/Release/TheStarsGenerate.exe assets/config/default.recipe.json build/user_procedural.bin --overwrite
+python tools/validate_catalog.py build/user_procedural.bin
+rm -f build/user_procedural.bin
+```
+
+Offline configure with an existing local nlohmann/json checkout at the pinned commit (substitute your checkout path; must contain `include/nlohmann/json.hpp`):
+
+```bash
+CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
+"$CMAKE" --preset windows-msvc -B build/procedural-offline \
+  -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON="C:/path/to/nlohmann-json" \
+  -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+```
+
+- `FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON`: skips git download/update and uses that source directory directly (name matches FetchContent declaration `nlohmann_json`).
+- `FETCHCONTENT_FULLY_DISCONNECTED`: disables all FetchContent download/update steps. Use with `FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON` on a clean build tree, or alone only after the build tree has already populated nlohmann/json.
+- `FETCHCONTENT_BASE_DIR`: optional shared FetchContent `_deps` cache location for reusing a populated checkout across build directories without re-cloning.
+
 ## Building the bundled RealSky asset
 
 Rebuild `assets/catalogs/RealSky.bin` from an explicit local HYG v42 CSV (pass `--overwrite` to replace an existing asset):

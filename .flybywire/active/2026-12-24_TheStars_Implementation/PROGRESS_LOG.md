@@ -22,7 +22,8 @@
 | C15 | Done | GalacticDensityField source/header and 26600-check golden tests; IMP-C15 | Debug/Release CTest 11/11; cross-process/config goldens identical; Core audit clean | G3: PASS; G6: PASS | Algorithm-v1 trilinear integer-hash density field ready for C17 |
 | C16 | Done | Blackbody/colorizer/stellar population modules; 8604 focused checks; IMP-C16 | Debug/Release CTest 12/12; golden cross-process/config identical; Python blackbody parity and Core audit passed | G3: PASS; G6: PASS | Direct red-giant frequency and deterministic stellar properties ready for C17 |
 | C17 | Done | Public ProceduralCatalogGenerator, generator source, 461805-check tests; IMP-C17 | Debug/Release CTest 13/13; golden cross-process/config identical; default 50k valid; Release ~170ms local; Core audit clean | G3: PASS; G6: PASS | Complete deterministic CPU catalog generation; C18 recipe/CLI integration remains |
-| C18-C41 | Pending | - | - | - | Continue C14-C18 to procedural test deliverable |
+| C18 | Done | Recipe repository/use cases, JSON schema/defaults, pinned dependency, TheStarsGenerate CLI, tests/docs; IMP-C18 | Debug/Release/offline CTest 16/16; 832 JSON + 18 use-case checks; default CLI 50k/128 heroes; deterministic SHA-256 `5254272d...aca81c47d`; install/external consumer passed | G3: PASS; G6: PASS | M5 complete; procedural user-test checkpoint ready |
+| C19-C41 | Pending | - | - | - | Resume renderer milestones after user testing/direction |
 
 ### Blockers
 

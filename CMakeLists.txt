@@ -4,6 +4,7 @@ project(TheStars VERSION 0.1.0 LANGUAGES CXX)
 
 include(CTest)
 include(cmake/dependencies.cmake)
+thestars_acquire_nlohmann_json()
 
 file(GLOB_RECURSE THESTARS_CORE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/Core/*.cpp")
 add_library(TheStarsCore STATIC ${THESTARS_CORE_SOURCES})
@@ -45,6 +46,8 @@ target_include_directories(
     TheStarsInfrastructure
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+    PRIVATE
+        $<BUILD_INTERFACE:${THESTARS_NLOHMANN_JSON_INCLUDE_DIR}>
 )
 if(MSVC)
     target_compile_options(TheStarsInfrastructure PRIVATE /W4 /permissive- /EHsc)
@@ -70,6 +73,13 @@ if(WIN32)
     target_link_libraries(TheStarsGenerator PRIVATE TheStarsApplication)
     if(MSVC)
         target_compile_options(TheStarsGenerator PRIVATE /W4 /permissive- /EHsc)
+    endif()
+
+    add_executable(TheStarsGenerate tools/generate_catalog.cpp)
+    target_compile_features(TheStarsGenerate PRIVATE cxx_std_20)
+    target_link_libraries(TheStarsGenerate PRIVATE TheStarsCore TheStarsApplication TheStarsInfrastructure)
+    if(MSVC)
+        target_compile_options(TheStarsGenerate PRIVATE /W4 /permissive- /EHsc)
     endif()
 endif()
 
