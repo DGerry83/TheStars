@@ -10,3 +10,15 @@ add_test(
         -s ${PROJECT_SOURCE_DIR}/tests/Python.Tests
         -p test_*.py
 )
+
+file(GLOB CORE_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Core.Tests/*.cpp")
+foreach(test_source IN LISTS CORE_TEST_SOURCES)
+    get_filename_component(test_name "${test_source}" NAME_WE)
+    add_executable("${test_name}" "${test_source}")
+    target_link_libraries("${test_name}" PRIVATE TheStars::Core)
+    target_compile_features("${test_name}" PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options("${test_name}" PRIVATE /W4 /permissive- /EHsc)
+    endif()
+    add_test(NAME "Core.${test_name}" COMMAND $<TARGET_FILE:${test_name}>)
+endforeach()

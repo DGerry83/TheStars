@@ -5,16 +5,21 @@ project(TheStars VERSION 0.1.0 LANGUAGES CXX)
 include(CTest)
 include(cmake/dependencies.cmake)
 
-add_library(TheStarsCore INTERFACE)
+add_library(TheStarsCore STATIC
+    src/Core/Error.cpp
+)
 add_library(TheStars::Core ALIAS TheStarsCore)
 set_target_properties(TheStarsCore PROPERTIES EXPORT_NAME Core)
-target_compile_features(TheStarsCore INTERFACE cxx_std_20)
+target_compile_features(TheStarsCore PUBLIC cxx_std_20)
 target_include_directories(
     TheStarsCore
-    INTERFACE
+    PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
 )
+if(MSVC)
+    target_compile_options(TheStarsCore PRIVATE /W4 /permissive- /EHsc)
+endif()
 
 add_library(TheStarsApplication INTERFACE)
 set_target_properties(TheStarsApplication PROPERTIES EXPORT_NAME Application)
