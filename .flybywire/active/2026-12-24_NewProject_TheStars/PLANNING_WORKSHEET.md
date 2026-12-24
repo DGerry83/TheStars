@@ -84,7 +84,8 @@ Value enums include `CatalogOrigin`, `SpectralType`, `StarFlags`, `StarSizeMode`
 | `HygCsvReader` | Reads typed HYG source rows | Query | Python Infrastructure |
 | `HygStarTransform` | Converts one source row into a star record | Query | Python Core |
 | `StrcCodec` | Implements the documented binary catalog format | Both | Python Infrastructure |
-| `CatalogCli` | Exposes conversion and validation commands | Both | Python Application |
+| `ConversionCli` | Exposes HYG catalog conversion | Command | Python Application |
+| `ValidationCli` | Exposes catalog validation | Query | Python Application |
 
 ### Step 3 — Data Flow
 
@@ -456,8 +457,8 @@ Dependency direction is enforceable by target: Core links no project target; App
 | Windows SDK | 10.0.22621+ | Win32/D3D11/WIC/fxc | Medium |
 | D3D11 | Feature level 11.0 | Real-time renderer | High |
 | HLSL/fxc | Shader Model 5.0 | Shader compilation | Medium |
-| Dear ImGui | Pinned in dependency manifest | Generator UI | Medium |
-| nlohmann/json | Pinned in dependency manifest | Infrastructure JSON | Medium |
+| Dear ImGui | `v1.93.1` | Generator UI | Medium |
+| nlohmann/json | `v3.12.0` | Infrastructure JSON | Medium |
 | WIC | Windows 10/11 | PNG export | Medium |
 | Python | 3.11+ | Catalog CLIs | Low |
 | HYG v42 | v42 | Real-sky source data | High licensing/data provenance |

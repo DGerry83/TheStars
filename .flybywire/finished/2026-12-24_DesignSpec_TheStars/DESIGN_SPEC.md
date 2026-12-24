@@ -126,11 +126,11 @@ The MVP is the complete library-to-generator workflow in Section 2.2. It include
 | Core | C++20 standard library | Catalogs, settings, math, validation, deterministic generation; no OS/GPU dependencies |
 | Application | C++20 | Use cases, immutable snapshot publication, worker jobs, repositories, export orchestration, MVP presenter |
 | Catalog/settings infrastructure | Checked binary I/O, JSON | `STRC` compatibility and versioned settings/session/recipe persistence |
-| JSON implementation | Pinned `nlohmann/json` single-header library in Infrastructure only | Robust UTF-8 JSON parsing and serialization without exposing a JSON dependency in Core or public domain types |
+| JSON implementation | `nlohmann/json` `v3.12.0` single-header library in Infrastructure only | Robust UTF-8 JSON parsing and serialization without exposing a JSON dependency in Core or public domain types |
 | Renderer | D3D11, HLSL Shader Model 5.0 | Real-time star splatting, bloom, tonemapping, output transforms, GPU timing |
 | Shader build | `fxc` from Windows SDK | Compiled SM 5.0 blobs and compile-time validation |
 | Generator shell | Win32 | Window, input, native dialogs, DPI, application lifetime |
-| Generator UI | Pinned Dear ImGui release | Starfield, export, and performance views |
+| Generator UI | Dear ImGui `v1.93.1` | Starfield, export, and performance views |
 | PNG encoding | Windows Imaging Component | Six-face PNG output without an image-library dependency |
 | Catalog tools | Python 3.11 standard library | HYG conversion, validation, reproducible reports |
 | Tests | CTest, small native test executables, Python `unittest`, D3D11/WARP where appropriate | Mechanical verification without a required third-party test framework |
@@ -636,8 +636,8 @@ Export/application values:
 | Windows SDK | 10.0.22621+ | D3D11, WIC, Win32, shader tools |
 | D3D11 feature level | 11.0 | Renderer runtime |
 | Shader Model | 5.0 | HLSL blobs |
-| Dear ImGui | Pinned release recorded in dependency manifest | Generator UI only |
-| nlohmann/json | Pinned release recorded in dependency manifest | Infrastructure JSON only |
+| Dear ImGui | `v1.93.1` | Generator UI only |
+| nlohmann/json | `v3.12.0` | Infrastructure JSON only |
 | Python | 3.11+ | Conversion and validation CLIs |
 
 Core has no third-party dependency. The external minimal consumer does not depend on Dear ImGui, WIC, Python, or nlohmann/json.
@@ -728,3 +728,4 @@ Assumptions:
 | Date | Author | Change |
 |---|---|---|
 | 2026-12-24 | User and Kimi Code | Initial implementation-ready specification after FlyByWire Phases 0–7 |
+| 2026-12-24 | Kimi Code | Pin Dear ImGui `v1.93.1` and nlohmann/json `v3.12.0` during bootstrap planning |
