@@ -20,14 +20,20 @@ if(MSVC)
     target_compile_options(TheStarsCore PRIVATE /W4 /permissive- /EHsc)
 endif()
 
-add_library(TheStarsApplication INTERFACE)
+file(GLOB_RECURSE THESTARS_APPLICATION_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/Application/*.cpp")
+add_library(TheStarsApplication STATIC ${THESTARS_APPLICATION_SOURCES})
+add_library(TheStars::Application ALIAS TheStarsApplication)
 set_target_properties(TheStarsApplication PROPERTIES EXPORT_NAME Application)
-target_link_libraries(TheStarsApplication INTERFACE TheStarsCore)
+target_compile_features(TheStarsApplication PUBLIC cxx_std_20)
+target_link_libraries(TheStarsApplication PUBLIC TheStarsCore)
 target_include_directories(
     TheStarsApplication
-    INTERFACE
+    PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
 )
+if(MSVC)
+    target_compile_options(TheStarsApplication PRIVATE /W4 /permissive- /EHsc)
+endif()
 
 file(GLOB_RECURSE THESTARS_INFRASTRUCTURE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/Infrastructure/*.cpp")
 add_library(TheStarsInfrastructure STATIC ${THESTARS_INFRASTRUCTURE_SOURCES})

@@ -13,7 +13,8 @@
 | C07 | Done | Python `catalog_format.py`, fixture generator/tests, three golden binaries; IMP-C07 | Python 37/37 tests; independent offsets/SHA-256/determinism passed; Debug CTest 6/6 | G3: PASS; G6: PASS | Checked v4-v6 decode/v6 encode; shared binary contract established |
 | C08 | Done | Native STRC constants/reader/writer; `StrcCodecTests.cpp`; root/test CMake; IMP-C08 | Debug/Release CTest 7/7; 1094 focused checks in both; install/external consumer and dependency audits passed | G3: PASS; G6: PASS | Native v4-v6 decode/v6 encode matches C07; internal Infrastructure target added without D3D11 coupling |
 | C09 | Done | Application file/catalog interfaces; WindowsFileSystem; StrcCatalogRepository; repository tests; CMake; IMP-C09 | Debug/Release CTest 8/8; 100 focused checks; install/external consumer and native resource/boundary audits passed | G3: PASS; G6: PASS | Checked atomic file I/O and fully validated catalog repository |
-| C10-C41 | Pending | - | - | - | Sequential milestone order defined in `INTEGRATION_CONTRACT.md` |
+| C10 | Done | Concrete Application target; catalog identity/loader/saver/browser/publisher; application tests; CMake; IMP-C10 | Debug/Release CTest 9/9; 826 focused checks; install/external Application consumer and dependency audits passed | G3: PASS; G6: PASS | Immutable atomic snapshots and failure preservation; M3 complete |
+| C11-C41 | Pending | - | - | - | Sequential milestone order defined in `INTEGRATION_CONTRACT.md` |
 
 ### Blockers
 
