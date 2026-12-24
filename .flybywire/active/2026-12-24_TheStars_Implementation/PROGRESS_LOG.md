@@ -6,7 +6,9 @@
 |---|---|---|---|---|---|
 | C01 | Done | Bootstrap CMake/presets, entry point, composition, smoke tests | Frozen bootstrap G1-G10 PASS; Debug/Release 2/2 tests; install and consumer checks | Bootstrap G1-G10: PASS | Completed by ProjectBootstrap commit `c0db458` |
 | C02 | Done | Core Error/Result/ValidationReport/MathTypes/Color headers; `Error.cpp`; `MathTests.cpp`; root/test CMake | Debug and Release builds 0 errors; CTest 3/3 in both; version output matched; Release install/external consumer passed; Core standard-library audit passed | G3: PASS; G6: PASS | `TheStarsCore` is now STATIC; `TheStars::Core` and install export preserved; IMP-001 resolved with ruled contracts |
-| C03-C41 | Pending | - | - | - | Sequential milestone order defined in `INTEGRATION_CONTRACT.md` |
+| C03 | Done | Canonical Catalog/CatalogMetadata/StarRecord contracts; `Catalog.cpp`; `CatalogTests.cpp`; IMP-002 | Isolated Debug CTest 4/4; combined Debug/Release CTest 5/5; combined install/external consumer passed | G3: PASS; G6: PASS | Immutable catalog API, origin-qualified IDs, deterministic zero-HIP mapping |
+| C05 | Done | Generation/Render/Camera/SettingDescriptor contracts; descriptor source; `SettingsContractTests.cpp`; IMP-C05 | Isolated Debug CTest 5/5; combined Debug/Release CTest 5/5; combined install/external consumer passed | G3: PASS; G6: PASS | 44 immutable descriptors with canonical/UI values; all approved generation/render defaults |
+| C04-C41 | Pending | - | - | - | Sequential milestone order defined in `INTEGRATION_CONTRACT.md` |
 
 ### Blockers
 
@@ -18,3 +20,5 @@
 - The user's instruction to proceed until a testable deliverable, question, or blocker authorizes Phase 2 and Phase 3 execution through that checkpoint.
 - Existing interface targets are the only build scaffolding; no runtime feature stubs are planned.
 - C02 locked `namespace TheStars`, fixed `ErrorCode` values 1-16, PascalCase result/error APIs, `Result<None>`, float math values, optional normalization, and per-file auto-discovered native tests.
+- C03/C05 used isolated build directories and disjoint files; the parent verified their combined tree in Debug/Release and through an installed external consumer.
+- Verified commits are pushed to `origin/main` by default per user instruction.

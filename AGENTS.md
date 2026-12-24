@@ -59,7 +59,7 @@ Follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.
 - Keep each commit to one coherent, verified change. Run the relevant build and test commands before committing.
 - Mark breaking changes with `!` after the type/scope and explain them in a `BREAKING CHANGE:` footer.
 - Do not commit build outputs, local IDE state, credentials, or temporary captures.
-- Push only when the user asks. Never rewrite published history without explicit approval.
+- Push verified commits to `origin/main` by default. Never rewrite published history without explicit approval.
 
 ## Build and Test
 
