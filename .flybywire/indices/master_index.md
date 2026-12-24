@@ -2,4 +2,4 @@
 
 | Session | Type | Status | Summary |
 |---|---|---|---|
-| [2026-12-24_DesignSpec_TheStars](../active/2026-12-24_DesignSpec_TheStars/) | DesignSpec | Active — Phase 1 complete | Scope approved for an embeddable real-time C++/HLSL starfield library, reusable rendering components, conversion tools, and a reference generator. Awaiting Phase 2 approval. |
+| [2026-12-24_DesignSpec_TheStars](../active/2026-12-24_DesignSpec_TheStars/) | DesignSpec | Active — Phase 2 complete | Scope approved for an embeddable real-time C++/HLSL starfield library, reusable rendering components, conversion tools, and a reference generator. Awaiting Phase 2 approval. |

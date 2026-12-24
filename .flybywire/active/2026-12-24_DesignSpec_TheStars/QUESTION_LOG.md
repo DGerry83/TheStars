@@ -54,3 +54,16 @@ All remaining Phase 1 recommendations were accepted:
 8. **Persistence**: Explicit catalog save/load, versioned JSON settings, and previous-session restoration with documented defaults.
 
 **Phase 1 complete.**
+
+## Phase 2
+
+The following technical architecture questions were presented on 2026-12-24. The user answered **“accept all”**; every recommendation in Q9-Q16 is approved.
+
+9. **Implementation layers**: Propose a dependency-free C++20 catalog/generation core; application services for conversion, generation jobs, persistence, and export orchestration; D3D11/HLSL, Win32, and Dear ImGui infrastructure. The generator consumes only public interfaces.
+10. **UI layer**: Confirm Win32 + D3D11 + Dear ImGui, with viewport rendering separated from widgets so the renderer remains embeddable.
+11. **Data/schema**: Propose canonical C++ catalog/settings types, explicit checked `STRC` v4-v6 decoding, v6 catalog export, and a separate versioned JSON generation recipe containing every procedural parameter.
+12. **Dependencies**: Propose standard-library-only core and Python-standard-library conversion tools; D3D11/Windows SDK for the renderer; Dear ImGui for the generator only. Prefer system WIC for PNG and evaluate DirectXTex only if DDS is selected.
+13. **Data sources**: Propose explicit CSV input paths, support for HYG v42's documented schema, reproducible conversion reports, and optional ready-to-use attributed HYG catalogs in release packages.
+14. **Update cadence/threading**: Propose per-frame rendering, immediate render-setting updates, and on-demand procedural generation on a worker with latest-request-wins cancellation. Catalog publication and D3D11 calls remain on the render owner thread.
+15. **Performance**: Propose a 50,000-star default, UI range up to 100,000, API validation up to 500,000, and benchmark scenarios at 1080p/4K with per-pass GPU and generation timings. Hardware-independent FPS guarantees are not proposed.
+16. **Persistence**: Propose atomic JSON writes, per-user settings under `%APPDATA%/TheStars`, user-selected catalog/export paths, and previous-session restoration without registry dependence.

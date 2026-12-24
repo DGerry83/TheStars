@@ -22,6 +22,19 @@
 | Persist versioned JSON settings and restore the previous generator session. | Provides reproducible previews and a practical authoring workflow. |
 | MVP includes the full external-integration and generator workflows. | Catalog conversion, real-sky preview, procedural generation, save/reload, six-face export, and CPU/GPU timing are all required for the first complete release. |
 | Names, constellations, packed cubemaps, and additional graphics backends are deferred. | Keeps the initial release focused on the reusable renderer and authoring path. |
+| Core owns platform-independent catalog, generation, coordinate/color, and validation logic using only C++20's standard library. | Supports reuse without graphics or operating-system dependencies. |
+| Application services own conversion, generation jobs, persistence, and export orchestration. | Keeps use-case coordination separate from domain logic and platform integrations. |
+| Infrastructure owns D3D11/HLSL, file formats, Win32, Dear ImGui, and image encoding. | Enforces dependency direction and allows selective reuse. |
+| The generator uses Win32, D3D11, and Dear ImGui through public library interfaces. | Makes it a reference consumer rather than a privileged integration. |
+| `STRC` v4-v6 uses checked decoding; v6 remains the catalog export format. | Preserves compatibility while adding robust validation. |
+| A separate versioned JSON generation recipe stores every procedural parameter. | Supplies full reproducibility without overloading legacy catalog fields. |
+| Conversion tools use only Python's standard library and explicit input paths. | Keeps setup simple and removes fixed source-repository paths. |
+| PNG export uses Windows Imaging Component; DirectXTex is conditional on future DDS support. | Avoids unnecessary dependencies. |
+| Procedural generation runs on demand on a worker with latest-request-wins result publication. | Keeps the viewport responsive during expensive catalog changes. |
+| Rendering and D3D11 calls remain on the renderer owner thread; render settings update immediately. | Gives integrations an explicit threading contract. |
+| Default catalog size is 50,000; UI maximum 100,000; validated API maximum 500,000. | Matches useful source ranges while defining a tested upper bound. |
+| Benchmarks cover 1080p/4K, generation CPU time, frame time, and per-pass GPU time. | Produces measurable reference-hardware results without universal FPS claims. |
+| Settings use atomic JSON writes under `%APPDATA%/TheStars`; catalogs and exports use user-selected paths. | Supports safe previous-session restoration without registry dependency. |
 | Use FlyByWire, starting with its router. | Required development workflow. |
 | Use Conventional Commits 1.0.0 and document them in `AGENTS.md`. | Required repository procedure. |
 
