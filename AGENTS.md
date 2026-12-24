@@ -8,7 +8,7 @@
 - **Primary remote**: `https://github.com/DGerry83/TheStars`
 - **Default branch**: `main`
 - **Approved design**: `.flybywire/finished/2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md`
-- **Implementation plan**: `.flybywire/active/2026-12-24_NewProject_TheStars/IMPLEMENTATION_PLAN.md`
+- **Implementation plan**: `.flybywire/finished/2026-12-24_NewProject_TheStars/IMPLEMENTATION_PLAN.md`
 
 ## Repository Layout
 
