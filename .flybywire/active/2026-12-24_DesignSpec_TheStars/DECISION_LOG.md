@@ -35,6 +35,21 @@
 | Default catalog size is 50,000; UI maximum 100,000; validated API maximum 500,000. | Matches useful source ranges while defining a tested upper bound. |
 | Benchmarks cover 1080p/4K, generation CPU time, frame time, and per-pass GPU time. | Produces measurable reference-hardware results without universal FPS claims. |
 | Settings use atomic JSON writes under `%APPDATA%/TheStars`; catalogs and exports use user-selected paths. | Supports safe previous-session restoration without registry dependency. |
+| Library initialization, rendering, export, and resource lifetime are explicit and caller-controlled. | Supports existing renderers without hidden device acquisition or global lifecycle. |
+| Generator starts with a valid restored session or bundled real-sky catalog. | Provides an immediate useful preview while retaining explicit user actions. |
+| Catalog, generation, and export have independent states; the previous valid catalog remains visible during jobs and failures. | Keeps the authoring workflow responsive and preserves known-good output. |
+| Public domain types include catalog/star/metadata, separate generation/render settings, camera/target, statistics, and export request. | Makes the reusable contracts explicit and independently adaptable. |
+| Star IDs become stable source-record IDs with legacy Hipparcos/hero mappings preserved. | Supports HYG and procedural catalogs without Hipparcos-only public semantics. |
+| Apparent visual magnitude is the canonical brightness field. | Approved with the Phase 3 algorithm contract; matches actual source data and generation. |
+| Angular arcminute PSF is the default; legacy screen-pixel sizing remains available. | Implements the documented physical behavior while retaining Cinematic Shaders visual compatibility. |
+| Additive-blended star primitives replace racy compute read-modify-write accumulation. | Preserves Gaussian flux while correctly accumulating overlapping stars. |
+| Tonemapping, gamma, extinction, and dimming are explicit renderer options. | Supports both the standalone presentation and linear-HDR engine integration. |
+| Invalid inputs do not replace the active catalog; validation includes finite/unit directions, ranges, and checked sizes. | Prevents partial state and makes malformed-data behavior predictable. |
+| Empty valid catalogs render an empty sky. | Gives an explicit, useful boundary behavior. |
+| Expected I/O and validation failures return result errors; logging is an optional callback; file replacement is atomic. | Keeps error handling under consumer control. |
+| Device removal is reported and requires caller-directed renderer recreation. | Matches caller-owned graphics lifetime. |
+| A complete recipe and algorithm version define deterministic output; new recipes use fixed PCG and integer hashes with golden vectors. | Supports reproducible procedural skies and controlled algorithm evolution. |
+| Bit-exact legacy procedural regeneration is deferred; legacy catalog import remains supported. | Preserves existing skies without constraining the new deterministic generator to unstable transcendental hashes. |
 | Use FlyByWire, starting with its router. | Required development workflow. |
 | Use Conventional Commits 1.0.0 and document them in `AGENTS.md`. | Required repository procedure. |
 
@@ -53,7 +68,6 @@
 |---|---|
 | Keep a portable catalog/generation core, a D3D11 renderer, Python conversion tools, and a Win32/D3D11/Dear ImGui generator as separate components. | Accepted in Phase 1. Makes the real-sky data and generation usable without Windows or a GPU while matching the requested standalone preview. |
 | Use MIT for original library code and retain CC BY-SA 4.0 for HYG-derived catalogs. | Matches the source repository's stated licensing; final license files still need review. |
-| Treat apparent visual magnitude as the canonical brightness field. | Both the HYG converter and procedural generator supply apparent magnitude, despite an incorrect “absolute magnitude” comment in the shader. |
 
 ## Open Decisions
 

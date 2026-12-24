@@ -67,3 +67,15 @@ The following technical architecture questions were presented on 2026-12-24. The
 14. **Update cadence/threading**: Propose per-frame rendering, immediate render-setting updates, and on-demand procedural generation on a worker with latest-request-wins cancellation. Catalog publication and D3D11 calls remain on the render owner thread.
 15. **Performance**: Propose a 50,000-star default, UI range up to 100,000, API validation up to 500,000, and benchmark scenarios at 1080p/4K with per-pass GPU and generation timings. Hardware-independent FPS guarantees are not proposed.
 16. **Persistence**: Propose atomic JSON writes, per-user settings under `%APPDATA%/TheStars`, user-selected catalog/export paths, and previous-session restoration without registry dependence.
+
+## Phase 3
+
+The following mechanics and behavior questions were presented on 2026-12-24. The user answered **“accept all”**; every recommendation in Q17-Q23 is approved.
+
+17. **Activation/lifecycle**: Propose explicit library initialization with caller-owned D3D11 objects, explicit render/export calls, and no hidden device acquisition. The generator restores a valid previous session or opens the bundled real-sky catalog; load/generate/save/export are explicit actions.
+18. **States**: Propose independent catalog (`Empty`, `Loading`, `Ready`, `Error`), generation (`Idle`, `Pending`, `Running`), and export (`Idle`, `Running`, `Complete`, `Error`) states. The previous valid catalog remains visible during generation/export and after failures.
+19. **Entities**: Propose `Catalog`, `StarRecord`, `CatalogMetadata`, `GenerationSettings`, `RenderSettings`, `Camera`, `RenderTarget`, `RenderStatistics`, and `ExportRequest`. Generalize Hipparcos ID to a stable source-record ID and preserve legacy ID/hero mappings.
+20. **Algorithms/fidelity**: Preserve documented apparent-magnitude flux, Ballesteros temperature, blackbody color, PCG/Marsaglia generation, galactic density, Gaussian PSF, bloom modes, and optional ACES. Offer angular-arcminute PSF as the default plus legacy screen-pixel compatibility. Replace racy compute accumulation with additive-blended star primitives while retaining the flux/PSF contract. Make tonemapping/gamma and caller-supplied extinction/dimming explicit options.
+21. **Edge cases**: Reject malformed catalogs and invalid settings without replacing the active catalog; report CSV row errors with line numbers; allow an empty valid catalog; validate finite/unit directions and bounds; use documented star-size clamps.
+22. **Failures**: Propose explicit error codes/messages through result types, optional logging callbacks, atomic file replacement, and device-removal errors that require caller-directed renderer recreation. Expected I/O and validation failures do not throw across the public API.
+23. **Randomness/determinism**: Propose reproducibility by complete recipe + algorithm version, fixed PCG behavior, golden vectors, and deterministic result publication. Use integer hashing for new recipes; existing skies remain available through catalog import rather than claiming bit-exact legacy procedural regeneration.
