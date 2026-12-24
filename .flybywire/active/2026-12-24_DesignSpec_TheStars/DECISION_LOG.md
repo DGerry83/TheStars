@@ -68,6 +68,18 @@
 | The generator always renders the active sky and has no enable/disable starfield toggle. | Hiding the only rendered content is not useful in the standalone tool; external consumers control whether to call the renderer. |
 | Add centralized menu, generation, export, performance, status, confirmation, about, and error strings. | Supplies a complete maintainable UI string inventory. |
 | UI voice is concise, neutral, technical sentence case with real units and actionable errors. | Matches the library and authoring-tool audience. |
+| All setting defaults, ranges, option mappings, and export/application values in Q37 are approved. | Establishes the complete configuration contract for Section 9 of the design specification. |
+| Red-giant frequency uses direct 0-1 semantics; new angular and legacy pixel PSF modes have separate values. | Removes source inversion ambiguity and makes compatibility behavior explicit. |
+| Standalone extinction/dimming controls are manual preview multipliers defaulting to Off. | Avoids implying an atmospheric or solar simulation in the generator. |
+| Settings and session use separate atomic JSON files under `%APPDATA%/TheStars`; optional recipes use `<Catalog>.recipe.json`. | Separates durable preferences from restorable working state and reproducibility data. |
+| Distribution provides `TheStars::Core` and `TheStars::D3D11`, headers, HLSL, static libraries, Python CLI, and a versioned Windows generator ZIP. | Supports source integration, binary consumption, adaptation, and standalone authoring. |
+| Initial public integration API is C++20; stable C ABI is deferred. | Keeps the first API focused while retaining a future binding path. |
+| Minimum platform is Windows 10/11 x64, D3D11 FL 11.0/SM 5.0, C++20 MSVC, CMake 3.28+, SDK 10.0.22621+, Python 3.11+. | Defines a testable support matrix using available tools. |
+| Renderer uses the caller-owned immediate context and saves/restores all touched D3D11 state. | Prevents integration side effects and clarifies threading. |
+| WARP is used for correctness testing only. | Performance claims require hardware GPU measurements. |
+| Releases use SemVer 2.0 and `vX.Y.Z` tags; schemas and algorithms have independent integer versions. | Supports controlled updates and reproducibility. |
+| Curated `CHANGELOG.md` and integration/rendering/catalog/generation/coordinate/generator/export/performance/licensing docs are required. | Makes the reusable components consumable outside the generator. |
+| Catalog publication uses immutable snapshots; ImGui capture gates viewport input; file I/O is explicit little-endian with layout checks. | Confirms native, UI, and data module constraints. |
 | Use FlyByWire, starting with its router. | Required development workflow. |
 | Use Conventional Commits 1.0.0 and document them in `AGENTS.md`. | Required repository procedure. |
 
