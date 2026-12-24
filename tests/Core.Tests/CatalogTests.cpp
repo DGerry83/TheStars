@@ -1,10 +1,15 @@
 #include "TheStars/Core/Catalog.h"
 #include "TheStars/Core/CatalogMetadata.h"
+#include "TheStars/Core/CatalogValidator.h"
 #include "TheStars/Core/Color.h"
+#include "TheStars/Core/Error.h"
 #include "TheStars/Core/MathTypes.h"
 #include "TheStars/Core/Result.h"
 #include "TheStars/Core/StarRecord.h"
+#include "TheStars/Core/ValidationReport.h"
 
+#include <bit>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -97,6 +102,106 @@ StarRecord MakeRecord(std::uint64_t value, float magnitude)
     star.Color = Color3{0.9F, 0.95F, 1.0F};
     star.TemperatureK = 9600.0F;
     return star;
+}
+
+StarRecord MakeValidStar(std::uint64_t value, CatalogOrigin origin = CatalogOrigin::Hyg)
+{
+    StarRecord star;
+    star.Id = SourceRecordId{origin, value};
+    star.DistancePc = 8.6F;
+    star.SpectralType = SpectralType::A;
+    star.Flags = StarFlags::None;
+    star.Direction = Vector3{0.0F, 0.0F, 1.0F};
+    star.ApparentMagnitude = -0.5F;
+    star.Color = Color3{0.1F, 0.2F, 0.3F};
+    star.TemperatureK = 5800.0F;
+    return star;
+}
+
+Catalog MakeValidationCatalog(
+    std::vector<StarRecord> stars,
+    CatalogOrigin metadataOrigin = CatalogOrigin::Hyg,
+    CatalogId id = CatalogId{})
+{
+    CatalogMetadata metadata;
+    metadata.Origin = metadataOrigin;
+    metadata.HeroCount = 0;
+    for (const StarRecord& star : stars)
+    {
+        if (star.IsHero())
+        {
+            ++metadata.HeroCount;
+        }
+    }
+    return Catalog{id, metadata, std::move(stars)};
+}
+
+bool HasErrorForField(const ValidationReport& report, const std::string& field)
+{
+    for (const Error& error : report.Errors)
+    {
+        if (error.Code == ErrorCode::InvalidField && error.Field.has_value() && *error.Field == field && !error.Message.empty())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SameFloatBits(float a, float b)
+{
+    return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b);
+}
+
+bool SameCatalogContents(const Catalog& a, const Catalog& b)
+{
+    if (a.Id() != b.Id() || a.RecipeVersion() != b.RecipeVersion() || a.Size() != b.Size())
+    {
+        return false;
+    }
+    const CatalogMetadata& ma = a.Metadata();
+    const CatalogMetadata& mb = b.Metadata();
+    if (ma.DisplayName != mb.DisplayName || ma.Origin != mb.Origin || ma.ReadOnly != mb.ReadOnly || ma.HeroCount != mb.HeroCount ||
+        !SameFloatBits(ma.Rotation.X, mb.Rotation.X) || !SameFloatBits(ma.Rotation.Y, mb.Rotation.Y) || !SameFloatBits(ma.Rotation.Z, mb.Rotation.Z) ||
+        ma.CreatedUtc != mb.CreatedUtc || ma.SourceName != mb.SourceName || ma.SourceVersion != mb.SourceVersion || ma.DataLicense != mb.DataLicense)
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.Size(); ++i)
+    {
+        const StarRecord& sa = a.Stars()[i];
+        const StarRecord& sb = b.Stars()[i];
+        if (sa.Id != sb.Id || sa.SpectralType != sb.SpectralType || sa.Flags != sb.Flags ||
+            sa.DistancePc.has_value() != sb.DistancePc.has_value() ||
+            (sa.DistancePc.has_value() && !SameFloatBits(*sa.DistancePc, *sb.DistancePc)) ||
+            !SameFloatBits(sa.Direction.X, sb.Direction.X) || !SameFloatBits(sa.Direction.Y, sb.Direction.Y) || !SameFloatBits(sa.Direction.Z, sb.Direction.Z) ||
+            !SameFloatBits(sa.ApparentMagnitude, sb.ApparentMagnitude) ||
+            !SameFloatBits(sa.Color.R, sb.Color.R) || !SameFloatBits(sa.Color.G, sb.Color.G) || !SameFloatBits(sa.Color.B, sb.Color.B) ||
+            !SameFloatBits(sa.TemperatureK, sb.TemperatureK))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void CheckRejectedForField(const Catalog& catalog, const std::string& expectedField, const std::string& label)
+{
+    const Catalog before = catalog;
+    const ValidationReport report = CatalogValidator::Validate(catalog, "c04-validation-test");
+    const std::string invalidLabel = label + ": report invalid";
+    const std::string fieldLabel = label + ": expected field error " + expectedField;
+    const std::string unchangedLabel = label + ": catalog not mutated";
+    const std::string sourceLabel = label + ": report source and empty warnings";
+    const std::string shapeLabel = label + ": stable InvalidField error shape";
+    Check(!report.IsValid() && report.HasErrors(), invalidLabel.c_str());
+    Check(HasErrorForField(report, expectedField), fieldLabel.c_str());
+    Check(SameCatalogContents(catalog, before), unchangedLabel.c_str());
+    Check(report.Source == "c04-validation-test" && report.WarningCount() == 0, sourceLabel.c_str());
+    for (const Error& error : report.Errors)
+    {
+        Check(error.Code == ErrorCode::InvalidField && error.Field.has_value() && !error.Message.empty(), shapeLabel.c_str());
+    }
 }
 }
 
@@ -206,6 +311,178 @@ int main()
     std::vector<StarRecord> movedInStars{MakeRecord(55, 3.0F)};
     Catalog movedSourceCatalog{idB, CatalogMetadata{}, std::move(movedInStars)};
     Check(movedSourceCatalog.Size() == 1 && movedSourceCatalog.Stars()[0].Id.Value == 55 && !movedSourceCatalog.RecipeVersion().has_value(), "Catalog move vector ownership and nullopt RecipeVersion");
+
+    const ValidationReport defaultEmptyReport = CatalogValidator::Validate(defaultCatalog);
+    Check(defaultEmptyReport.IsValid() && !defaultEmptyReport.HasErrors() && defaultEmptyReport.Source.empty(), "Validator accepts default empty catalog with unassigned CatalogId");
+    Check(defaultEmptyReport.AcceptedCount == 0 && defaultEmptyReport.RejectedCount == 0, "Validator default empty catalog accepted/rejected counts");
+
+    const Catalog unassignedNonEmpty = MakeValidationCatalog({MakeValidStar(1), MakeValidStar(2)}, CatalogOrigin::Procedural, CatalogId{0, 0});
+    const ValidationReport unassignedReport = CatalogValidator::Validate(unassignedNonEmpty, "unassigned-catalog");
+    Check(unassignedNonEmpty.Id() == CatalogId{0, 0} && unassignedReport.IsValid() && unassignedReport.Source == "unassigned-catalog", "Validator accepts non-empty catalog with unassigned CatalogId{0,0} and sets Source");
+    Check(unassignedReport.AcceptedCount == 2 && unassignedReport.RejectedCount == 0, "Validator valid catalog star counts");
+
+    for (CatalogOrigin origin : {CatalogOrigin::Hyg, CatalogOrigin::Legacy, CatalogOrigin::Procedural, CatalogOrigin::Synthetic})
+    {
+        const Catalog supportedOrigin = MakeValidationCatalog({MakeValidStar(10, origin)}, origin, CatalogId{1, 2});
+        Check(CatalogValidator::Validate(supportedOrigin).IsValid(), "Validator accepts each supported CatalogOrigin for metadata and record IDs");
+    }
+
+    for (std::uint32_t rawSpectral : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 255u})
+    {
+        StarRecord candidate = MakeValidStar(11);
+        candidate.SpectralType = static_cast<SpectralType>(rawSpectral);
+        candidate.Flags = StarFlags::Hero;
+        Check(CatalogValidator::Validate(MakeValidationCatalog({candidate})).IsValid(), "Validator accepts all O..L, Unknown spectral values and Hero flag");
+    }
+
+    {
+        std::vector<StarRecord> mixedStars{MakeValidStar(42, CatalogOrigin::Hyg), MakeValidStar(42, CatalogOrigin::Legacy)};
+        mixedStars[0].DistancePc = std::nullopt;
+        mixedStars[0].Flags = StarFlags::Hero;
+        mixedStars[0].Direction = Vector3{0.0F, 0.0F, 1.00005F};
+        mixedStars[0].Color = Color3{0.0F, 5.0F, 100.0F};
+        mixedStars[1].Direction = Vector3{0.0F, 0.0F, 0.99995F};
+        mixedStars[1].DistancePc = 0.001F;
+        const Catalog mixedCatalog = MakeValidationCatalog(mixedStars, CatalogOrigin::Synthetic, CatalogId{7, 9});
+        Check(CatalogValidator::Validate(mixedCatalog).IsValid(), "Validator accepts same Value across origins, mixed star origins, nullopt distance, tolerance edge, HDR color, negative magnitude");
+
+        CatalogMetadata boundaryMetadata;
+        boundaryMetadata.Rotation = EulerDegrees{0.0F, 360.0F, 360.0F};
+        const Catalog boundaryRotation{CatalogId{}, boundaryMetadata, {MakeValidStar(12)}};
+        Check(CatalogValidator::Validate(boundaryRotation).IsValid(), "Validator accepts inclusive 0 and 360 degree rotation boundaries");
+    }
+
+    CheckRejectedForField(MakeValidationCatalog({MakeValidStar(77), MakeValidStar(77)}), "stars[1].id", "Duplicate origin and value ID");
+    {
+        const ValidationReport dupReport = CatalogValidator::Validate(MakeValidationCatalog({MakeValidStar(77), MakeValidStar(77)}));
+        Check(dupReport.AcceptedCount == 1 && dupReport.RejectedCount == 1, "Duplicate ID rejects one star and accepts the other");
+    }
+
+    for (std::uint32_t badOrigin : {4u, 99u, 0xFFFFFFFFu})
+    {
+        CatalogMetadata meta;
+        meta.Origin = static_cast<CatalogOrigin>(badOrigin);
+        CheckRejectedForField(Catalog{CatalogId{}, meta, {MakeValidStar(1)}}, "origin", "Unsupported metadata origin");
+
+        StarRecord badStarOrigin = MakeValidStar(1);
+        badStarOrigin.Id.Origin = static_cast<CatalogOrigin>(badOrigin);
+        CheckRejectedForField(MakeValidationCatalog({badStarOrigin}), "stars[0].id.origin", "Unsupported star Id origin");
+    }
+
+    for (const Vector3& badDir : std::vector<Vector3>{
+             Vector3{0.0F, 0.0F, 0.0F},
+             Vector3{0.0F, 0.0F, 1.0002F},
+             Vector3{0.0F, 0.0F, 0.9995F},
+             Vector3{std::numeric_limits<float>::quiet_NaN(), 0.0F, 1.0F},
+             Vector3{0.0F, std::numeric_limits<float>::infinity(), 0.0F},
+             Vector3{0.0F, 0.0F, -std::numeric_limits<float>::infinity()}})
+    {
+        StarRecord candidate = MakeValidStar(1);
+        candidate.Direction = badDir;
+        CheckRejectedForField(MakeValidationCatalog({candidate}), "stars[0].direction", "Non-unit or non-finite direction");
+    }
+
+    for (std::uint32_t badSpectral : {8u, 9u, 128u, 254u, 256u, 0xFFFFFFFEu})
+    {
+        StarRecord candidate = MakeValidStar(1);
+        candidate.SpectralType = static_cast<SpectralType>(badSpectral);
+        CheckRejectedForField(MakeValidationCatalog({candidate}), "stars[0].spectralType", "Unknown spectral raw value");
+    }
+
+    for (std::uint32_t badFlags : {2u, 4u, 0x80000000u, 0x80000001u, 0xFFFFFFFFu})
+    {
+        StarRecord candidate = MakeValidStar(1);
+        candidate.Flags = static_cast<StarFlags>(badFlags);
+        CheckRejectedForField(MakeValidationCatalog({candidate}), "stars[0].flags", "Unknown star flag bits");
+    }
+
+    for (float badDistance : {0.0F, -1.0F, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()})
+    {
+        StarRecord candidate = MakeValidStar(1);
+        candidate.DistancePc = badDistance;
+        CheckRejectedForField(MakeValidationCatalog({candidate}), "stars[0].distancePc", "Invalid present distance");
+    }
+
+    for (float badTemp : {0.0F, -100.0F, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()})
+    {
+        StarRecord candidate = MakeValidStar(1);
+        candidate.TemperatureK = badTemp;
+        CheckRejectedForField(MakeValidationCatalog({candidate}), "stars[0].temperatureK", "Invalid temperature");
+    }
+
+    for (float badMagnitude : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()})
+    {
+        StarRecord candidate = MakeValidStar(1);
+        candidate.ApparentMagnitude = badMagnitude;
+        CheckRejectedForField(MakeValidationCatalog({candidate}), "stars[0].apparentMagnitude", "Non-finite apparent magnitude");
+    }
+
+    for (const Color3& badColor : std::vector<Color3>{
+             Color3{-0.001F, 0.5F, 0.5F},
+             Color3{0.5F, -0.001F, 0.5F},
+             Color3{0.5F, 0.5F, -0.001F},
+             Color3{std::numeric_limits<float>::quiet_NaN(), 0.5F, 0.5F},
+             Color3{0.5F, std::numeric_limits<float>::infinity(), 0.5F}})
+    {
+        StarRecord candidate = MakeValidStar(1);
+        candidate.Color = badColor;
+        CheckRejectedForField(MakeValidationCatalog({candidate}), "stars[0].color", "Negative or non-finite color");
+    }
+
+    {
+        CatalogMetadata meta;
+        meta.Rotation.X = -0.001F;
+        CheckRejectedForField(Catalog{CatalogId{}, meta, {MakeValidStar(1)}}, "rotationX", "Negative rotationX");
+        meta = CatalogMetadata{};
+        meta.Rotation.Y = 360.001F;
+        CheckRejectedForField(Catalog{CatalogId{}, meta, {MakeValidStar(1)}}, "rotationY", "Above-360 rotationY");
+        meta = CatalogMetadata{};
+        meta.Rotation.Z = std::numeric_limits<float>::quiet_NaN();
+        CheckRejectedForField(Catalog{CatalogId{}, meta, {MakeValidStar(1)}}, "rotationZ", "NaN rotationZ");
+        meta = CatalogMetadata{};
+        meta.Rotation.X = std::numeric_limits<float>::infinity();
+        CheckRejectedForField(Catalog{CatalogId{}, meta, {MakeValidStar(1)}}, "rotationX", "Infinite rotationX");
+    }
+
+    {
+        CatalogMetadata meta;
+        meta.HeroCount = 1;
+        const Catalog tooFewHeroes{CatalogId{}, meta, {MakeValidStar(1)}};
+        CheckRejectedForField(tooFewHeroes, "heroCount", "HeroCount greater than hero records");
+        Check(CatalogValidator::Validate(tooFewHeroes).AcceptedCount == 1 && CatalogValidator::Validate(tooFewHeroes).RejectedCount == 0, "Metadata-only heroCount error does not reject stars");
+
+        StarRecord heroStar = MakeValidStar(1);
+        heroStar.Flags = StarFlags::Hero;
+        meta.HeroCount = 0;
+        CheckRejectedForField(Catalog{CatalogId{}, meta, {heroStar}}, "heroCount", "HeroCount less than hero records");
+
+        meta.HeroCount = 100;
+        CheckRejectedForField(Catalog{CatalogId{}, meta, {MakeValidStar(1)}}, "heroCount", "HeroCount exceeding catalog size");
+    }
+
+    {
+        const StarRecord defaultStarInCatalog{};
+        CheckRejectedForField(MakeValidationCatalog({defaultStarInCatalog}), "stars[0].direction", "Default StarRecord zero direction rejected");
+        CheckRejectedForField(MakeValidationCatalog({defaultStarInCatalog}), "stars[0].temperatureK", "Default StarRecord zero temperature rejected");
+    }
+
+    {
+        StarRecord multiBad = MakeValidStar(20);
+        multiBad.Direction = Vector3{0.0F, 0.0F, 0.5F};
+        multiBad.TemperatureK = -5.0F;
+        multiBad.Color = Color3{-1.0F, 0.0F, 0.0F};
+        multiBad.SpectralType = static_cast<SpectralType>(99);
+        StarRecord secondBad = MakeValidStar(21);
+        secondBad.DistancePc = -2.0F;
+        CatalogMetadata meta;
+        meta.Rotation.Y = -1.0F;
+        const Catalog multiErrorCatalog{CatalogId{}, meta, {MakeValidStar(19), multiBad, secondBad}};
+        const Catalog snapshot = multiErrorCatalog;
+        const ValidationReport report = CatalogValidator::Validate(multiErrorCatalog);
+        Check(!report.IsValid() && report.AcceptedCount == 1 && report.RejectedCount == 2, "Multi-error stars counted once per rejected star");
+        Check(HasErrorForField(report, "stars[1].direction") && HasErrorForField(report, "stars[1].temperatureK") && HasErrorForField(report, "stars[1].color") && HasErrorForField(report, "stars[1].spectralType") && HasErrorForField(report, "stars[2].distancePc") && HasErrorForField(report, "rotationY"), "All invariant violations reported without short-circuiting");
+        Check(multiErrorCatalog == snapshot, "Validation leaves multi-error catalog byte-value equal");
+    }
 
     if (Failures != 0)
     {

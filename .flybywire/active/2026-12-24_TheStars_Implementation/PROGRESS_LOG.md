@@ -8,7 +8,9 @@
 | C02 | Done | Core Error/Result/ValidationReport/MathTypes/Color headers; `Error.cpp`; `MathTests.cpp`; root/test CMake | Debug and Release builds 0 errors; CTest 3/3 in both; version output matched; Release install/external consumer passed; Core standard-library audit passed | G3: PASS; G6: PASS | `TheStarsCore` is now STATIC; `TheStars::Core` and install export preserved; IMP-001 resolved with ruled contracts |
 | C03 | Done | Canonical Catalog/CatalogMetadata/StarRecord contracts; `Catalog.cpp`; `CatalogTests.cpp`; IMP-002 | Isolated Debug CTest 4/4; combined Debug/Release CTest 5/5; combined install/external consumer passed | G3: PASS; G6: PASS | Immutable catalog API, origin-qualified IDs, deterministic zero-HIP mapping |
 | C05 | Done | Generation/Render/Camera/SettingDescriptor contracts; descriptor source; `SettingsContractTests.cpp`; IMP-C05 | Isolated Debug CTest 5/5; combined Debug/Release CTest 5/5; combined install/external consumer passed | G3: PASS; G6: PASS | 44 immutable descriptors with canonical/UI values; all approved generation/render defaults |
-| C04-C41 | Pending | - | - | - | Sequential milestone order defined in `INTEGRATION_CONTRACT.md` |
+| C04 | Done | `CatalogValidator.h/.cpp`; expanded `CatalogTests.cpp`; IMP-C04 | Isolated and combined Debug CTest 6/6; Release CTest 6/6; installed validator consumer passed; Core audit passed | G3: PASS; G6: PASS | Non-mutating field-specific catalog validation; M2 complete |
+| C06 | Done | Generation/Render validator headers/sources; `SettingsTests.cpp`; IMP-C06 | Isolated and combined Debug CTest 6/6; Release CTest 6/6; installed validator consumer passed; 2371 focused checks; Core audit passed | G3: PASS; G6: PASS | Canonical/UI bounds separated; recipe/camera validation; M2 complete |
+| C07-C41 | Pending | - | - | - | Sequential milestone order defined in `INTEGRATION_CONTRACT.md` |
 
 ### Blockers
 

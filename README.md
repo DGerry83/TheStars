@@ -6,7 +6,7 @@ The repository also contains catalog conversion tools and TheStars Generator, a 
 
 ## Current Status
 
-The repository is at the project-bootstrap stage. The current executable supports `--version`; implementation milestones are defined in the approved planning artifacts.
+Implementation is in progress. The current generator executable supports `--version`; canonical catalog/settings contracts and validators are implemented and tested. The remaining milestones are defined in the approved planning artifacts.
 
 - [Approved design specification](.flybywire/finished/2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md)
 - [Planning worksheet](.flybywire/finished/2026-12-24_NewProject_TheStars/PLANNING_WORKSHEET.md)
