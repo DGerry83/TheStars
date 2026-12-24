@@ -10,7 +10,8 @@
 | C05 | Done | Generation/Render/Camera/SettingDescriptor contracts; descriptor source; `SettingsContractTests.cpp`; IMP-C05 | Isolated Debug CTest 5/5; combined Debug/Release CTest 5/5; combined install/external consumer passed | G3: PASS; G6: PASS | 44 immutable descriptors with canonical/UI values; all approved generation/render defaults |
 | C04 | Done | `CatalogValidator.h/.cpp`; expanded `CatalogTests.cpp`; IMP-C04 | Isolated and combined Debug CTest 6/6; Release CTest 6/6; installed validator consumer passed; Core audit passed | G3: PASS; G6: PASS | Non-mutating field-specific catalog validation; M2 complete |
 | C06 | Done | Generation/Render validator headers/sources; `SettingsTests.cpp`; IMP-C06 | Isolated and combined Debug CTest 6/6; Release CTest 6/6; installed validator consumer passed; 2371 focused checks; Core audit passed | G3: PASS; G6: PASS | Canonical/UI bounds separated; recipe/camera validation; M2 complete |
-| C07-C41 | Pending | - | - | - | Sequential milestone order defined in `INTEGRATION_CONTRACT.md` |
+| C07 | Done | Python `catalog_format.py`, fixture generator/tests, three golden binaries; IMP-C07 | Python 37/37 tests; independent offsets/SHA-256/determinism passed; Debug CTest 6/6 | G3: PASS; G6: PASS | Checked v4-v6 decode/v6 encode; shared binary contract established |
+| C08-C41 | Pending | - | - | - | Sequential milestone order defined in `INTEGRATION_CONTRACT.md` |
 
 ### Blockers
 
