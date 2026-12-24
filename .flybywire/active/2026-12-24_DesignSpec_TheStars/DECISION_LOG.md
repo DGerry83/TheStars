@@ -50,6 +50,16 @@
 | Device removal is reported and requires caller-directed renderer recreation. | Matches caller-owned graphics lifetime. |
 | A complete recipe and algorithm version define deterministic output; new recipes use fixed PCG and integer hashes with golden vectors. | Supports reproducible procedural skies and controlled algorithm evolution. |
 | Bit-exact legacy procedural regeneration is deferred; legacy catalog import remains supported. | Preserves existing skies without constraining the new deterministic generator to unstable transcendental hashes. |
+| Generator executable is `TheStarsGenerator.exe`; RMB-drag looks, wheel adjusts 20-100° FOV, Esc releases, Home resets, F1 toggles UI, Ctrl+O/Ctrl+S load/save. | Supplies an explicit minimal navigation and shortcut contract. |
+| Default window is 1600x900 (minimum 1024x640), with 28px menu, 24px status bar, and resizable 380px right panel. | Keeps a large preview alongside compact settings. |
+| Right panel has `Starfield`, `Export`, and `Performance` tabs; Starfield preserves source section ordering. | Retains familiar controls while separating export and profiling. |
+| Native file dialogs and destructive confirmations are required. | Provides predictable desktop file behavior. |
+| Approved UI palette: viewport `#000000`, panel `#161A1F`, widgets `#252B33`, hover `#35404C`, active `#4A6472`, text `#E6EAF0`, muted `#9AA4B2`, accent `#9ACD32`, warning `#FFB454`, error `#FF6B6B`, success `#67C587`, border `#303944`. | Establishes exact, testable visual tokens. |
+| UI uses Segoe UI 16px, 28px controls, 8px spacing, 4px rounding, 1px borders, and opaque panels. | Defines consistent desktop typography and geometry. |
+| Camera response is immediate; preview is vsynced; hover/modal transitions are 80/100ms; success toasts last 5s and errors persist. | Defines interaction timing without decorative motion. |
+| Status bar exposes catalog/count and generation/frame/GPU timings; exports report per-face progress. | Makes authoring and profiling feedback visible. |
+| Generator supports per-monitor DPI, 100-200% scaling, keyboard navigation, visible focus, and non-color state labels. | Establishes MVP accessibility behavior. |
+| Initial UI is English with centralized strings and UTF-8 paths/names. | Supports future localization without committing to translation/RTL now. |
 | Use FlyByWire, starting with its router. | Required development workflow. |
 | Use Conventional Commits 1.0.0 and document them in `AGENTS.md`. | Required repository procedure. |
 

@@ -79,3 +79,18 @@ The following mechanics and behavior questions were presented on 2026-12-24. The
 21. **Edge cases**: Reject malformed catalogs and invalid settings without replacing the active catalog; report CSV row errors with line numbers; allow an empty valid catalog; validate finite/unit directions and bounds; use documented star-size clamps.
 22. **Failures**: Propose explicit error codes/messages through result types, optional logging callbacks, atomic file replacement, and device-removal errors that require caller-directed renderer recreation. Expected I/O and validation failures do not throw across the public API.
 23. **Randomness/determinism**: Propose reproducibility by complete recipe + algorithm version, fixed PCG behavior, golden vectors, and deterministic result publication. Use integer hashing for new recipes; existing skies remain available through catalog import rather than claiming bit-exact legacy procedural regeneration.
+
+## Phase 4
+
+Local visual references reviewed: `CinematicShaders/screenshots/KerbinStarfieldUISS.png`, `KerbinStarfieldGeneratedSciFi.png`, and `UI/CinematicShadersUIStrings.cs:103-232`.
+
+The following UX questions were presented on 2026-12-24. The user answered **“accept all”**; every recommendation in Q24-Q31 is approved.
+
+24. **Access/input**: Launch `TheStarsGenerator.exe`; RMB-drag over the viewport controls yaw/pitch, wheel adjusts 20-100° vertical FOV, Esc releases capture, Home resets view, F1 toggles UI, Ctrl+O loads, and Ctrl+S saves. No translation or gamepad input in the MVP.
+25. **Layout**: Default 1600x900, minimum 1024x640; 28px menu, 24px status bar, full remaining viewport, and resizable 380px right panel (320-520px). Right-panel tabs: `Starfield`, `Export`, `Performance`. Starfield preserves catalog/rendering/main/advanced section order. Use native file dialogs and explicit destructive confirmations.
+26. **Visual reference/mood**: Preserve the source UI's compact grouping and yellow-green section accents, presented as a restrained dark desktop tool with an unobstructed black sky.
+27. **Visual specs**: Viewport `#000000`; panel `#161A1F`; widgets `#252B33`; hover `#35404C`; active `#4A6472`; text `#E6EAF0`; muted `#9AA4B2`; accent `#9ACD32`; warning `#FFB454`; error `#FF6B6B`; success `#67C587`; border `#303944`. Segoe UI 16px, 28px controls, 8px spacing, 4px rounding, 1px borders, opaque panels, and no decorative glow. No custom icon font in the MVP.
+28. **Animation/timing**: Immediate camera response without smoothing; continuous vsynced preview; 80ms hover transitions; 100ms modal fades; animated progress indicator for active jobs; success toasts for five seconds; errors remain until dismissed.
+29. **Feedback**: Status bar shows catalog/count plus current generation/frame/GPU timings; save/export toasts; modal actionable errors; disabled-control explanations; per-face export progress. No audio or haptics.
+30. **Accessibility**: Per-monitor DPI awareness, 100/125/150/200% UI scaling, keyboard navigation, visible focus, text/icon-independent state labels, and no required motion. Screen-reader support and a separate high-contrast theme are deferred.
+31. **Localization**: English MVP with centralized strings, UTF-8 paths/catalog names, and wrapping labels. Translation catalogs and RTL layout are deferred.
