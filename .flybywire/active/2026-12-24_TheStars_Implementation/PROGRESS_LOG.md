@@ -19,7 +19,8 @@
 | C13 | Done | Validator/builder CLIs, full `RealSky.bin`, validator/builder tests, tools/root docs; IMP-C13 | Python 109/109; Debug/Release CTest 9/9; full asset 109400 stars/492 heroes/5251456 bytes; payload identical to legacy; deterministic rebuild; Release install identical; documented commands passed | G3: PASS; G6: PASS; G7: PASS | M4 complete; first user-testable deliverable ready |
 | C13E | Done | Expanded gzip CSV, 250k/400k binaries, builder/tests/notices/docs; EXPANDED_SKY_SCHEDULE | Python 122/122; Debug/Release CTest 9/9; source record multisets exact; deterministic regeneration; install/licensing checks passed | G3: PASS; G6: PASS; G7 preserved | User-directed Cinematic Shaders 1a05eab expansion incorporated; C22/M11 coverage scheduled |
 | C14 | Done | PCG/integer hash/sphere sampler sources and golden tests; IMP-C14 | Debug/Release CTest 10/10; 494667 focused checks each; cross-process/config golden SHA-256 identical; Core audit clean | G3: PASS; G6: PASS | Fixed integer generation foundation available for C15-C17 |
-| C15-C41 | Pending | - | - | - | Continue C14-C18 to procedural test deliverable |
+| C15 | Done | GalacticDensityField source/header and 26600-check golden tests; IMP-C15 | Debug/Release CTest 11/11; cross-process/config goldens identical; Core audit clean | G3: PASS; G6: PASS | Algorithm-v1 trilinear integer-hash density field ready for C17 |
+| C16-C41 | Pending | - | - | - | Continue C14-C18 to procedural test deliverable |
 
 ### Blockers
 

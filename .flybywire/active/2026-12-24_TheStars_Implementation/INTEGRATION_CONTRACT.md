@@ -78,7 +78,7 @@ Chunks in a named parallel group have no hard dependency on each other and own d
 | Atomic file contract | Temporary write, checked close, atomic replacement, overwrite guard | C09 | C18, C27-C28, C32 |
 | Active catalog publication | Only validated immutable snapshots become active | C10 | C22, C33-C36 |
 | Converter API | Typed HYG rows produce canonical records plus line diagnostics | C11-C12 | C13 |
-| PCG/integer hash contract | Fixed integer behavior defines algorithm version 1 | C14 | C16-C17 |
+| PCG/integer hash contract | Fixed integer behavior defines algorithm version 1 | C14 | C15-C17 |
 | Generation functions | Pure density/population/color queries feed one generator | C15-C16 | C17 |
 | Recipe JSON | Complete generation values plus schema/algorithm versions | C18 | C28, C32-C36 |
 | Public D3D11 API | Caller-owned device/context/target, explicit catalog/settings/camera, owner-thread calls | C19 | C20-C28, C37-C39 |

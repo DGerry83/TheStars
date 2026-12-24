@@ -27,7 +27,7 @@ Each chunk owns a narrow module or cohesive file set. `Contract output / verific
 | C13 | Real-sky asset and validator | Integration | `validate_catalog.py`, `build_real_sky.py`, `assets/catalogs/RealSky.bin`, `tools/README.md` | Converter-built 109,400-star asset with approved rotation/notices; validation CLI and full-catalog checks pass | Med | M4 | Done |
 | C13E | Expanded HYG + Tycho-2 package | Integration | Gzip expanded CSV, 250k/400k binaries, builder, notices/tests | Nested source record multisets match; full validation and packaging pass; C22/M11 render coverage scheduled | High | M4 | Done |
 | C14 | Deterministic random sampling | Foundation | `PcgStream.h/.cpp`, `IntegerHash.h/.cpp`, `SphereSampler.h/.cpp`; `RandomTests.cpp` | Fixed PCG/integer hashes and uniform sphere vectors; golden/random-distribution tests pass | High | M5 | Done |
-| C15 | Galactic density field | Foundation | `GalacticDensityField.h/.cpp`; generation density tests | Documented disc/band/bulge/noise density; boundary and golden tests pass | High | M5 | Pending |
+| C15 | Galactic density field | Foundation | `GalacticDensityField.h/.cpp`; `GalacticDensityTests.cpp` | Documented disc/band/bulge/noise density; boundary and golden tests pass | High | M5 | Done |
 | C16 | Stellar population and color | Consumer | `StellarPopulationModel.h/.cpp`, `BlackbodyColorMap.h/.cpp`, `CatalogColorizer.h/.cpp`; population tests | Magnitude/temperature/spectral/distance/color behavior; golden tests pass | High | M5 | Pending |
 | C17 | Procedural catalog generator | Vertical slice | `ProceduralCatalogGenerator.h/.cpp`; `GenerationTests.cpp` | Complete deterministic catalog generation; repeated-process golden tests pass | High | M5 | Pending |
 | C18 | Recipe JSON persistence | Consumer | `IRecipeRepository.h`, `JsonRecipeRepository.h/.cpp`, recipe loader/saver, recipe schema/default fixture; JSON dependency pin | Complete versioned recipe round-trip and migration errors; repository tests pass | High | M5 | Pending |
@@ -125,7 +125,7 @@ C26 and C28 are connected by `ICubemapRenderer`; C27 and C28 by `IImageEncoder`.
 | C09 | C10, C18, C28, C32 | Atomic `IFileSystem` and repository result behavior | Consistent checked persistence |
 | C10 | C22, C33-C36 | Active immutable catalog publication | Same snapshot semantics across consumers |
 | C12 | C13 | Reusable converter API and conversion report | Reproducible RealSky generation without hand-editing binary data |
-| C14 | C16-C17 | Fixed PCG stream and integer hash functions | Determinism independent of transcendental hash variance |
+| C14 | C15-C17 | Fixed PCG stream and integer hash functions | Determinism independent of transcendental hash variance |
 | C15/C16 | C17 | Pure density and population functions | Focused golden tests before full generation |
 | C17/C18 | C33-C36 | `ProceduralCatalogGenerator` plus complete recipe repository | Reproducible authoring and restoration |
 | C19 | C20-C28, C37-C39 | Caller-owned `D3D11Renderer` public API and resource factory | Stable external integration and failure handling |
