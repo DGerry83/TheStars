@@ -10,4 +10,47 @@ No user questions were asked. Local research was performed first as required.
 
 ## Phase 1
 
-Pending user approval to begin intent and scope clarification.
+The following questions were presented on 2026-12-24. Answers are pending.
+
+1. **Identity**: Confirm `TheStars`; target C++ game/engine developers and technical artists; pitch: “The real sky and deterministic procedural starfields, rendered with customizable C++/HLSL building blocks.”
+2. **Core intent**: Confirm that users should be able to load the real sky, tune its appearance, generate a deterministic custom sky, preview it interactively, and export reusable assets.
+3. **Success criteria**: Propose an end-to-end release check: convert HYG CSV → load catalog → preview real stars → generate a procedural catalog → save/reload it → export six cubemap faces → inspect CPU/GPU timings.
+4. **Scope boundaries**: Propose portable catalog/generation core, conversion/validation tools, D3D11/HLSL renderer, and standalone generator. Exclude KSP integration, Kartographer/STAR console, gameplay overlays, and additional graphics backends from the initial release.
+5. **MVP vs deferred**: Propose that the MVP include the complete end-to-end path above, with star naming, constellation metadata, packed cubemap export, and alternative backends deferred.
+6. **Platform constraints**: Propose Windows 10/11 x64 for the generator, C++20/MSVC/CMake, D3D11 Shader Model 5.0, and Python 3.11+ tools; keep the catalog/generation core platform-independent.
+7. **Compatibility**: Propose legacy `STRC` v4-v6 read support and v6 export, with no runtime dependency on KSP, Unity, or Cinematic Shaders.
+8. **Persistence/lifecycle**: Propose explicit catalog save/load plus versioned JSON generator settings and last-session restoration, with forward-compatible defaults for missing settings.
+
+### Answer — Primary Intent and Scope
+
+> I want to clarify the experienca end scope here - the intent of the generator and preview is correct, but the overall project's intent is to provide a real-time starfield rendering library to be used in other game or realtime rendering projects.  IE if someone wanted to add Cinematic Shaders starfield to their game, this is what they would use.
+
+Recorded interpretation:
+
+- The embeddable real-time starfield rendering library is the primary product.
+- The generator is a reference integration, authoring environment, and validation/profiling tool built on the library's public API.
+- The end-to-end success criteria must include an external renderer consumer supplying its own device/context, catalog, camera, settings, and render target.
+- Library integration documentation and a minimal consumer example are in scope.
+### Answer — Adaptation and Remaining Recommendations
+
+> That sounds mostly correct but I want to clarify - I'd like it to also be a useful resource for a project like https://github.com/northaxosky/fallout4-community-shaders <---if they wanted to change the normal star dome for example.  I'm NOT saying I want any creation engine or fallout 4 rendering info etc in the project, simply that I want to make sure the project and library make available the useful parts such that a project like that could adapt them relatively "easily".  Beyond this clarification, accept the remaining recommendations
+
+Recorded interpretation:
+
+- Modular catalog types, generation algorithms, coordinate/color utilities, HLSL, and documented rendering contracts are independently reusable deliverables.
+- Another rendering project can adapt the useful components through its own integration layer without using the generator or introducing game-specific code into TheStars.
+- No Creation Engine or Fallout 4 integration is in scope.
+- The external-consumer acceptance scenario includes both direct library use and selective adaptation of shaders/data/generation code.
+
+All remaining Phase 1 recommendations were accepted:
+
+1. **Identity**: TheStars; C++ game/engine developers, rendering-framework authors, and technical artists.
+2. **Core intent**: Embeddable real-time real-sky/procedural rendering; generator as reference consumer and authoring/validation tool.
+3. **Success criteria**: External rendering integration plus HYG conversion, loading, preview, deterministic generation, save/reload, six-face export, and CPU/GPU timings.
+4. **Scope**: Portable core, tools, D3D11/HLSL renderer, generator, integration docs, and minimal external-consumer example. No KSP, gameplay overlays, or extra backends in the initial release.
+5. **MVP**: Complete end-to-end library and generator path. Names, constellations, packed cubemaps, and other backends are deferred.
+6. **Platform**: Windows 10/11 x64 generator; platform-independent core; C++20/MSVC/CMake; D3D11 SM 5.0; Python 3.11+.
+7. **Compatibility**: Read `STRC` v4-v6 and export v6; no KSP/Unity/Cinematic Shaders runtime dependency.
+8. **Persistence**: Explicit catalog save/load, versioned JSON settings, and previous-session restoration with documented defaults.
+
+**Phase 1 complete.**
