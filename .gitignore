@@ -1,0 +1,57 @@
+# Build outputs
+build/
+out/
+[Bb]in/
+[Oo]bj/
+x64/
+x86/
+*.obj
+*.o
+*.lib
+*.exp
+*.ilk
+*.pdb
+*.dll
+*.exe
+*.so
+*.dylib
+*.a
+
+# Visual Studio and IDE state
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.VC.opendb
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+CTestTestfile.cmake
+Testing/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Profiling, captures, and generated previews
+*.rdc
+*.cap
+*.trace
+*.etl
+captures/
+profiling/
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
