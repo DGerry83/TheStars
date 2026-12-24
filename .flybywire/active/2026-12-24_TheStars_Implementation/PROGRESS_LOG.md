@@ -21,7 +21,8 @@
 | C14 | Done | PCG/integer hash/sphere sampler sources and golden tests; IMP-C14 | Debug/Release CTest 10/10; 494667 focused checks each; cross-process/config golden SHA-256 identical; Core audit clean | G3: PASS; G6: PASS | Fixed integer generation foundation available for C15-C17 |
 | C15 | Done | GalacticDensityField source/header and 26600-check golden tests; IMP-C15 | Debug/Release CTest 11/11; cross-process/config goldens identical; Core audit clean | G3: PASS; G6: PASS | Algorithm-v1 trilinear integer-hash density field ready for C17 |
 | C16 | Done | Blackbody/colorizer/stellar population modules; 8604 focused checks; IMP-C16 | Debug/Release CTest 12/12; golden cross-process/config identical; Python blackbody parity and Core audit passed | G3: PASS; G6: PASS | Direct red-giant frequency and deterministic stellar properties ready for C17 |
-| C17-C41 | Pending | - | - | - | Continue C14-C18 to procedural test deliverable |
+| C17 | Done | Public ProceduralCatalogGenerator, generator source, 461805-check tests; IMP-C17 | Debug/Release CTest 13/13; golden cross-process/config identical; default 50k valid; Release ~170ms local; Core audit clean | G3: PASS; G6: PASS | Complete deterministic CPU catalog generation; C18 recipe/CLI integration remains |
+| C18-C41 | Pending | - | - | - | Continue C14-C18 to procedural test deliverable |
 
 ### Blockers
 
