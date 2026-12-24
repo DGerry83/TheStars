@@ -15,7 +15,8 @@
 | C09 | Done | Application file/catalog interfaces; WindowsFileSystem; StrcCatalogRepository; repository tests; CMake; IMP-C09 | Debug/Release CTest 8/8; 100 focused checks; install/external consumer and native resource/boundary audits passed | G3: PASS; G6: PASS | Checked atomic file I/O and fully validated catalog repository |
 | C10 | Done | Concrete Application target; catalog identity/loader/saver/browser/publisher; application tests; CMake; IMP-C10 | Debug/Release CTest 9/9; 826 focused checks; install/external Application consumer and dependency audits passed | G3: PASS; G6: PASS | Immutable atomic snapshots and failure preservation; M3 complete |
 | C11 | Done | Python color/HYG modules, 31 tests, synthetic CSV; IMP-C11 | Python 68/68; full in-memory HYG 109400 accepted/492 heroes/unique IDs; Debug CTest 9/9; version matched | G3: PASS; G6: PASS | Source-compatible HYG transformation with strict/lenient diagnostics |
-| C12-C41 | Pending | - | - | - | Sequential milestone order defined in `INTEGRATION_CONTRACT.md` |
+| C12 | Done | `convert_hyg.py`, `reports.py`, 26 CLI/API tests; IMP-C12 | Python 94/94; Debug CTest 9/9; standalone CLI 0/1/2 and atomic failure checks passed | G3: PASS; G6: PASS | Reusable deterministic HYG converter with explicit CLI and approved messages |
+| C13-C41 | Pending | - | - | - | Sequential milestone order defined in `INTEGRATION_CONTRACT.md` |
 
 ### Blockers
 
