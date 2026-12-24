@@ -5,9 +5,8 @@ project(TheStars VERSION 0.1.0 LANGUAGES CXX)
 include(CTest)
 include(cmake/dependencies.cmake)
 
-add_library(TheStarsCore STATIC
-    src/Core/Error.cpp
-)
+file(GLOB_RECURSE THESTARS_CORE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/Core/*.cpp")
+add_library(TheStarsCore STATIC ${THESTARS_CORE_SOURCES})
 add_library(TheStars::Core ALIAS TheStarsCore)
 set_target_properties(TheStarsCore PROPERTIES EXPORT_NAME Core)
 target_compile_features(TheStarsCore PUBLIC cxx_std_20)
