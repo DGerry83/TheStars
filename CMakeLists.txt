@@ -20,12 +20,21 @@ if(MSVC)
     target_compile_options(TheStarsCore PRIVATE /W4 /permissive- /EHsc)
 endif()
 
+add_library(TheStarsApplication INTERFACE)
+set_target_properties(TheStarsApplication PROPERTIES EXPORT_NAME Application)
+target_link_libraries(TheStarsApplication INTERFACE TheStarsCore)
+target_include_directories(
+    TheStarsApplication
+    INTERFACE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+)
+
 file(GLOB_RECURSE THESTARS_INFRASTRUCTURE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/Infrastructure/*.cpp")
 add_library(TheStarsInfrastructure STATIC ${THESTARS_INFRASTRUCTURE_SOURCES})
 add_library(TheStars::Infrastructure ALIAS TheStarsInfrastructure)
 set_target_properties(TheStarsInfrastructure PROPERTIES EXPORT_NAME Infrastructure)
 target_compile_features(TheStarsInfrastructure PUBLIC cxx_std_20)
-target_link_libraries(TheStarsInfrastructure PUBLIC TheStarsCore)
+target_link_libraries(TheStarsInfrastructure PUBLIC TheStarsCore TheStarsApplication)
 target_include_directories(
     TheStarsInfrastructure
     PUBLIC
@@ -34,10 +43,6 @@ target_include_directories(
 if(MSVC)
     target_compile_options(TheStarsInfrastructure PRIVATE /W4 /permissive- /EHsc)
 endif()
-
-add_library(TheStarsApplication INTERFACE)
-set_target_properties(TheStarsApplication PROPERTIES EXPORT_NAME Application)
-target_link_libraries(TheStarsApplication INTERFACE TheStarsCore)
 
 if(WIN32)
     add_library(TheStarsD3D11 INTERFACE)
