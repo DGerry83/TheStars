@@ -5,7 +5,7 @@
 - **Project root**: `C:\Users\Matt\source\repos\TheStars`
 - **Detected**: 2026-12-24
 - **Host OS**: Windows
-- **Workspace access**: Root exists, is initially empty, and is writable.
+- **Workspace access**: Root is readable/writable and contains the verified project skeleton.
 
 ## Shell
 
@@ -20,7 +20,7 @@
 - **Git**: 2.51.2.windows.1
 - **GitHub CLI**: `gh` is on `PATH`; authenticated as `DGerry83` with HTTPS operations.
 - **Python**: 3.14.0 at `C:\Users\Matt\AppData\Local\Programs\Python\Python314\python.exe`
-- **MSVC**: `cl.exe` 14.44.35207 is on `PATH` under Visual Studio 18 Community.
+- **MSVC**: Visual Studio 18 CMake uses MSVC 19.51.36248.0 / toolset 14.51.36231. `cl.exe` 14.44.35207 is separately on `PATH`; rely on CMake's selected toolchain for project builds.
 - **Shader compilers**: `fxc.exe` and `dxc.exe` are on `PATH` from Windows SDK 10.0.26100.0.
 - **CMake**: 4.3.1-msvc1 at `C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`; not on `PATH`.
 - **.NET**: `dotnet` is on `PATH`.
