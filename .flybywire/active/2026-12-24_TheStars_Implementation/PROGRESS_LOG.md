@@ -20,7 +20,8 @@
 | C13E | Done | Expanded gzip CSV, 250k/400k binaries, builder/tests/notices/docs; EXPANDED_SKY_SCHEDULE | Python 122/122; Debug/Release CTest 9/9; source record multisets exact; deterministic regeneration; install/licensing checks passed | G3: PASS; G6: PASS; G7 preserved | User-directed Cinematic Shaders 1a05eab expansion incorporated; C22/M11 coverage scheduled |
 | C14 | Done | PCG/integer hash/sphere sampler sources and golden tests; IMP-C14 | Debug/Release CTest 10/10; 494667 focused checks each; cross-process/config golden SHA-256 identical; Core audit clean | G3: PASS; G6: PASS | Fixed integer generation foundation available for C15-C17 |
 | C15 | Done | GalacticDensityField source/header and 26600-check golden tests; IMP-C15 | Debug/Release CTest 11/11; cross-process/config goldens identical; Core audit clean | G3: PASS; G6: PASS | Algorithm-v1 trilinear integer-hash density field ready for C17 |
-| C16-C41 | Pending | - | - | - | Continue C14-C18 to procedural test deliverable |
+| C16 | Done | Blackbody/colorizer/stellar population modules; 8604 focused checks; IMP-C16 | Debug/Release CTest 12/12; golden cross-process/config identical; Python blackbody parity and Core audit passed | G3: PASS; G6: PASS | Direct red-giant frequency and deterministic stellar properties ready for C17 |
+| C17-C41 | Pending | - | - | - | Continue C14-C18 to procedural test deliverable |
 
 ### Blockers
 
