@@ -365,10 +365,10 @@
 | C13-D4 | ACCEPT | Repo-local test assets only; runnable synthetic and local-HYG README commands using existing `build/` parent plus generic forms. |
 
 
-### IMP-C14 — Chunk C14 Phase 0 Contract Disagreements / Ambiguities (Awaiting Parent Ruling)
+### IMP-C14 — Chunk C14 Phase 0 Contract Disagreements / Ambiguities (Resolved)
 
 - **Chunk**: C14 — Deterministic Random Sampling
-- **Status**: AWAITING RULING — Phase 0 only; no C14 code files created or modified
+- **Status**: RESOLVED — all C14-D1 through C14-D7 rulings received as ACCEPT from parent on 2026-12-24; C14 implementation proceeding under rulings
 - **Checkpoint commit**: `a555d4a` (`git log --oneline -1` = `a555d4a feat(tools): add real-sky asset and catalog validator`; matches `CHUNK_C14_CONTRACT.md:16` M4 commit)
 - **Checkpoint `git status --short --branch`**: `## main...origin/main` with pre-existing untracked `CHUNK_C14_CONTRACT.md` and `CHUNK_C15_CONTRACT.md` (clean of code edits before this append)
 - **Shell / probe**: Git Bash `/usr/bin/bash` GNU bash 5.2.37(1)-release (`&&`); `pwd && git status --short --branch` succeeded; `ENVIRONMENT.md` root matches workspace
@@ -384,17 +384,17 @@
 | C14-D6 | Fixed distribution sanity sample size and non-flaky bounds | `CHUNK_C14_CONTRACT.md:43-44` requires range/finite checks, uniform-sphere length/bounds, octant coverage, and avoiding degenerate sampling with fixed seeds rather than probabilistic flaky thresholds | With a fixed seed and deterministic `PcgStream`, sample counts and octant counts are 100% deterministic across runs, but no specific `N` or acceptance interval is specified in contract. | Ambiguous sample count and octant uniformity bounds. | Fix seed `12345U` (and a second fixed seed `42U` for seed-isolation distribution check), `N = 65536` directions from `SphereSampler::Sample`, assert every direction `IsFinite()`, `fabs(LengthSquared() - 1.0F) <= 1e-4F`, components in `[-1.0F, 1.0F]`; all 8 octants non-empty with each octant count in fixed interval `[0.10*N, 0.15*N]` = `[6553, 9830]` around expected `N/8 = 8192`; sampled component means each within `[-0.01, 0.01]` (expected 0); plus pure `TryMarsaglia` edge tests (`u=0.5, v=0.5` gives `s=0` nullopt, corners `u,v` at `0`/`1` give `s=2` nullopt, `u=0.5, v=0.0F` gives `s=1` nullopt, `u=0.5, v=0.25F` gives `s=0.25` accepted, non-finite and slightly-outside `[0,1]` inputs rejected, and deterministic cursor advancement verified against a reference `PcgStream` advanced the exact number of accepted+rejected draw pairs). |
 | C14-D7 | Parallel group C build isolation for Debug AND Release vs shared preset / C15 glob overlap | `CHUNK_C14_CONTRACT.md:42-45` requires Debug/Release zero-error builds with full CTest, version scenarios, Core dependency audit, and cleaning temporary outputs/caches; C14 prompt step 3 repeats Debug/Release + full CTest. `CHUNK_C15_CONTRACT.md:36,39` uses isolated `build/c15-verify` for Debug, says C15 runs concurrently, and leaves combined Debug/Release verification to parent. `INTEGRATION_CONTRACT.md:28-29` puts C14 and C15 together in order 12 group C. | `CMakePresets.json:14` sets shared `binaryDir` `${sourceDir}/build/windows-msvc`; `CMakeLists.txt:8` and `tests/CMakeLists.txt:14` glob all Core `.cpp` and Core test `.cpp` files with `CONFIGURE_DEPENDS`, so C14's isolated build will also compile/link C15's in-progress `GalacticDensityField.cpp` and `GalacticDensityTests.cpp` if present, and vice versa. C14 contract does not name its own isolated build directory. | Running shared preset builds concurrently with C15 can corrupt MSBuild/CTest state; running C14 Debug+Release full CTest in C14's isolated dir can transiently fail on C15-owned files outside C14's control. Unclear whether C14 itself or only parent runs combined Release. | C14 uses isolated multi-config dir `build/c14-verify` via `cmake --preset windows-msvc -B build/c14-verify` (overrides preset `binaryDir` without touching CMake files), builds Debug and Release in it, and runs full CTest `--test-dir build/c14-verify -C Debug --output-on-failure` and `-C Release --output-on-failure`, plus both `build/c14-verify/{Debug,Release}/TheStarsGenerator.exe --version` (expect `TheStars Generator 0.1.0`) and Core standard-library include/link audit. Never use shared `build/windows-msvc` or `build/c15-verify`. If C15-owned files cause a transient build/test failure, capture raw output, retry after C15 files settle (without editing any C15 file), and report raw results; parent still owns final combined post-C14+C15 verification per `INTEGRATION_CONTRACT.md:105` and `CHUNK_C15_CONTRACT.md:39`. After all checks, delete `build/c14-verify` and all workspace `__pycache__` dirs / `.pyc` files, leaving no other temporary files (check `git status --short`). |
 
-#### IMP-C14 Ruling Record (Parent to Fill)
+#### IMP-C14 Ruling Record
 
 | ID | Ruling (ACCEPT / REJECT / MODIFY) | One-line reason / modified instruction |
 |---|---|---|
-| C14-D1 | PENDING | |
-| C14-D2 | PENDING | |
-| C14-D3 | PENDING | |
-| C14-D4 | PENDING | |
-| C14-D5 | PENDING | |
-| C14-D6 | PENDING | |
-| C14-D7 | PENDING | |
+| C14-D1 | ACCEPT | Source 32-bit PCG with fixed seeding and documented closed [0,1] float conversion. |
+| C14-D2 | ACCEPT | Lock the proposed IntegerHash declarations/formulas for C15. |
+| C14-D3 | ACCEPT | Use the proposed optional Marsaglia primitive and stream-driven sampler. |
+| C14-D4 | ACCEPT | Keep private generation headers and contract output paths; C15-C17 sibling include conventions. |
+| C14-D5 | ACCEPT | Independent golden pins and clean-process / Debug-vs-Release `--golden` comparisons. |
+| C14-D6 | ACCEPT | Use the proposed fixed distribution sample count/thresholds. |
+| C14-D7 | ACCEPT | Use isolated `build/c14-verify` for Debug and Release and clean outputs/caches. |
 
 
 ### IMP-C13E — Chunk C13E Phase 0 Contract Disagreements / Ambiguities (Resolved)
