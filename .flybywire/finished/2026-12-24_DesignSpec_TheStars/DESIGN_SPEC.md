@@ -87,6 +87,7 @@ The MVP is successful when all of the following are demonstrated from a clean ch
 - Six-face PNG export and per-face progress.
 - CPU/GPU profiling, benchmark scenarios, and reference-hardware reporting.
 - Full attributed HYG v42 real-sky catalog.
+- Expanded HYG v42 + non-Hipparcos Tycho-2 CSV and nested 250k/400k catalogs, with separate CC BY-NC 3.0 IGO noncommercial terms.
 - Integration documentation, reusable HLSL/data contracts, and a minimal external-consumer example.
 - Unit, golden-data, shader, rendering, integration, failure-path, and packaging tests.
 
@@ -684,7 +685,7 @@ Releases use Semantic Versioning 2.0 and tags `vX.Y.Z`. Pre-1.0 releases may ref
 | AC6 | Strict/non-strict CSV behavior, Sol filtering, distance filtering, Y flip, magnitude sorting, and hero flags match the contract | Python unit tests |
 | AC7 | Repeated generation from the same complete recipe/version produces identical canonical records | Golden vectors across clean processes |
 | AC8 | Different seeds/recipes produce expected controlled changes; stale worker results never publish | Generation and concurrency tests |
-| AC9 | External sample renders using caller device/context/camera/target without generator dependencies | End-to-end sample execution |
+| AC9 | External sample renders HYG `RealSky.bin` and both expanded 250k/400k Tycho-2 catalogs using caller device/context/camera/target without generator dependencies | End-to-end sample execution and per-catalog readback |
 | AC10 | Every touched D3D11 state is restored after success and injected early failures | D3D11 state snapshot tests |
 | AC11 | Overlapping stars retain both contributions through additive blending | Render-target readback comparison |
 | AC12 | Angular sizing responds correctly to FOV/resolution; legacy pixel mode preserves pixel sizing | Parameterized render tests |
@@ -697,7 +698,7 @@ Releases use Semantic Versioning 2.0 and tags `vX.Y.Z`. Pre-1.0 releases may ref
 | AC19 | RMB look, wheel FOV, Esc, Home, F1, Ctrl+O/Ctrl+S, and ImGui capture rules work | Interactive acceptance script |
 | AC20 | Window/panel sizes, palette, typography, focus, DPI scaling, notifications, and error persistence match Section 6 | Screenshot and interactive UI audit |
 | AC21 | CPU/frame/GPU/per-pass statistics are populated and export progress identifies each face | Runtime profiling check |
-| AC22 | 1080p/4K and 50k/100k/500k benchmark results are recorded with reference hardware | Reproducible benchmark report |
+| AC22 | 1080p/4K and 50k/100k/500k benchmark results plus the expanded 400k Tycho-2 catalog are recorded with reference hardware | Reproducible benchmark report |
 | AC23 | Device removal returns a distinct error and caller-directed recreation restores rendering | D3D11 device-removal test |
 | AC24 | Partial initialization and teardown release every resource; steady-state render performs no heap allocation | Debug allocation hooks, leak checks, failure injection |
 | AC25 | Generator has no starfield enable/disable toggle and always renders the active catalog | UI inventory and runtime check |
@@ -729,3 +730,4 @@ Assumptions:
 |---|---|---|
 | 2026-12-24 | User and Kimi Code | Initial implementation-ready specification after FlyByWire Phases 0–7 |
 | 2026-12-24 | Kimi Code | Pin Dear ImGui `v1.93.1` and nlohmann/json `v3.12.0` during bootstrap planning |
+| 2026-12-24 | User and Kimi Code | Add expanded HYG + Tycho-2 data and require 250k/400k render coverage plus 400k benchmarks |

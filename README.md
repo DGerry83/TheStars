@@ -75,6 +75,15 @@ For full option details (`--limit`, `--strict`, `--overwrite`, `--name`), full a
 
 `assets/catalogs/RealSky.bin` contains 109,400 real-sky stars (492 heroes) with catalog rotation `(290, 0, 23.33)` and is derived from the HYG Database v42 by Astronexus (including ESA Hipparcos data), licensed under CC BY-SA 4.0 (data license separate from TheStars' MIT code license). See [DATA_LICENSE.txt](DATA_LICENSE.txt) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+Expanded HYG v42 + non-Hipparcos Tycho-2 catalogs are also packaged and validate out of the box (plain and `.csv.gz` CSV inputs are supported):
+
+```bash
+python tools/validate_catalog.py assets/catalogs/hyg_v42_tycho2_250k.bin
+python tools/validate_catalog.py assets/catalogs/hyg_v42_tycho2_400k.bin
+```
+
+Expanded files (`assets/catalogs/hyg_v42_tycho2_250k.bin`, `hyg_v42_tycho2_400k.bin`, and `assets/data/hyg_v42_tycho2_400k.csv.gz`) combine HYG CC BY-SA 4.0 data with Tycho-2 data under **CC BY-NC 3.0 IGO (NonCommercial restriction)** — they are not CC BY-SA-only. See [DATA_LICENSE.txt](DATA_LICENSE.txt) and [tools/README.md](tools/README.md).
+
 Release commands:
 
 ```bash

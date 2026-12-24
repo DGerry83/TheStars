@@ -1,6 +1,9 @@
 * text=auto eol=lf
 
 *.bin binary
+*.csv.gz binary
+assets/data/Tycho2_ReadMe.txt binary
+assets/data/hyg_v42_tycho2_NOTICE.txt binary
 *.dll binary
 *.exe binary
 *.lib binary

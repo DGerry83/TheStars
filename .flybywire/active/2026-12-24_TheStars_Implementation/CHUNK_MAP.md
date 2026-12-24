@@ -25,6 +25,7 @@ Each chunk owns a narrow module or cohesive file set. `Contract output / verific
 | C11 | HYG row transformation | Vertical slice | `color.py`, `hyg_csv.py`, `synthetic_stars.csv`; `test_color.py`, `test_hyg_csv.py` | Typed row conversion with Y flip, filtering, temperature/color, IDs/flags; synthetic golden tests pass | Med | M4 | Done |
 | C12 | HYG conversion CLI | Consumer | `convert_hyg.py`, `reports.py`; conversion CLI tests | Explicit input/output/limit/strict/overwrite behavior and reports; CLI tests pass | Med | M4 | Done |
 | C13 | Real-sky asset and validator | Integration | `validate_catalog.py`, `build_real_sky.py`, `assets/catalogs/RealSky.bin`, `tools/README.md` | Converter-built 109,400-star asset with approved rotation/notices; validation CLI and full-catalog checks pass | Med | M4 | Done |
+| C13E | Expanded HYG + Tycho-2 package | Integration | Gzip expanded CSV, 250k/400k binaries, builder, notices/tests | Nested source record multisets match; full validation and packaging pass; C22/M11 render coverage scheduled | High | M4 | Done |
 | C14 | Deterministic random sampling | Foundation | `PcgStream.h/.cpp`, `SphereSampler.h/.cpp`; generation test section | Fixed PCG/integer hashes and uniform sphere vectors; golden/random-distribution tests pass | High | M5 | Pending |
 | C15 | Galactic density field | Foundation | `GalacticDensityField.h/.cpp`; generation density tests | Documented disc/band/bulge/noise density; boundary and golden tests pass | High | M5 | Pending |
 | C16 | Stellar population and color | Consumer | `StellarPopulationModel.h/.cpp`, `BlackbodyColorMap.h/.cpp`, `CatalogColorizer.h/.cpp`; population tests | Magnitude/temperature/spectral/distance/color behavior; golden tests pass | High | M5 | Pending |
@@ -33,7 +34,7 @@ Each chunk owns a narrow module or cohesive file set. `Contract output / verific
 | C19 | D3D11 public contract and resources | Foundation | Public D3D11 renderer/target/statistics headers; `D3D11ResourceFactory.h/.cpp`; D3D11 target conversion | Caller-owned API and rollback-safe resource factory; target/package builds pass | High | M6 | Pending |
 | C20 | Shader build and star splat HLSL | Foundation | `cmake/shaders.cmake`, `ShaderLayout.hlsli`, `StarSplat.vert.hlsl`, `StarSplat.pixel.hlsl` | Named SM 5.0 blobs with Gaussian angular/legacy contracts; `fxc` compilation passes | High | M6 | Pending |
 | C21 | Additive D3D11 star renderer | Vertical slice | `D3D11Renderer.cpp`, `D3D11RenderStateScope.h/.cpp`, resource factory updates | Real-time catalog projection/splat into caller target with state restoration; focused runtime checks pass | High | M6 | Pending |
-| C22 | Minimal external renderer consumer | Integration | `D3D11RendererTests.cpp`; `examples/MinimalD3D11/` | Known-star/overlap/state proof through external consumer; sample and tests pass | High | M6 | Pending |
+| C22 | Minimal external renderer consumer | Integration | `D3D11RendererTests.cpp`; `examples/MinimalD3D11/` | Known-star/overlap/state proof through external consumer; sample and tests pass; loads and renders both expanded `hyg_v42_tycho2_250k.bin` and `hyg_v42_tycho2_400k.bin` alongside `RealSky.bin` | High | M6 | Pending |
 | C23 | Classic composite and output options | Consumer | `Fullscreen.hlsl`, `ClassicComposite.hlsl`; renderer updates; render tests | Exposure/bloom classic, Off/ACES, Linear/sRGB, extinction/dimming; parameterized readback tests pass | High | M7 | Pending |
 | C24 | Soft HDR bloom pipeline | Consumer | Soft prefilter/blur/upscale/composite HLSL; renderer updates; render tests | Complete Soft HDR pass chain and thresholds; golden/timing resource checks pass | High | M7 | Pending |
 | C25 | Renderer safety and PSF verification | Integration | `D3D11StateTests.cpp`, renderer/test updates | Angular/legacy PSF, early-exit state restoration, device removal, rollback, allocation checks pass | High | M7 | Pending |
@@ -49,7 +50,7 @@ Each chunk owns a narrow module or cohesive file set. `Contract output / verific
 | C35 | Worker generation pipeline | Vertical slice | `IGenerationExecutor.h`, `StandardGenerationExecutor.h/.cpp`, `GenerationJobQueue.h/.cpp`; `GenerationJobTests.cpp` | Cooperative cancellation, request IDs, owner-thread publication; concurrency tests pass | High | M10 | Pending |
 | C36 | Responsive generator authoring | Integration | Presenter/view/composition updates | Pending/generating states, latest-request-wins behavior, responsive interactive generation; M10 acceptance passes | High | M10 | Pending |
 | C37 | GPU timing and performance view | Vertical slice | `D3D11GpuTimer.h/.cpp`, statistics interfaces/view updates; timing tests | Valid total/per-pass timings with disjoint handling; performance tab displays values | High | M11 | Pending |
-| C38 | Benchmark runner and reporting | Consumer | `IClock.h`, `SystemClock.h/.cpp`, `BenchmarkRunner.h/.cpp`; benchmark output/docs | Documented 1080p/4K and catalog-size reports with reference hardware; reproducible benchmark run passes | Med | M11 | Pending |
+| C38 | Benchmark runner and reporting | Consumer | `IClock.h`, `SystemClock.h/.cpp`, `BenchmarkRunner.h/.cpp`; benchmark output/docs | Documented 1080p/4K and catalog-size reports with reference hardware, including `assets/catalogs/hyg_v42_tycho2_400k.bin` (400k stars); reproducible benchmark run passes | Med | M11 | Pending |
 | C39 | Native safety fault-injection audit | Integration | Renderer/resource/timer tests and minimal fixes within those modules | Partial construction, teardown, state restoration, device removal, zero steady-state allocation, leak checks pass | High | M11 | Pending |
 | C40 | Consumer and user documentation | Integration | `docs/`, README/example guide, API comments, licensing/string cross-references | Complete approved guides and minimal example instructions; documentation/link/string audits pass | Med | M12 | Pending |
 | C41 | Release package and final acceptance | Integration | Packaging/build files, notices/changelog, release verification outputs | Clean package passes all 28 acceptance criteria and contains required files/notices | High | M12 | Pending |
@@ -146,14 +147,14 @@ C26 and C28 are connected by `ICubemapRenderer`; C27 and C28 by `IImageEncoder`.
 | M1 | C01 | Existing frozen bootstrap G1-G10 all PASS |
 | M2 | C02-C06 | Canonical model/defaults compile; valid data passes; invalid values return stable errors |
 | M3 | C07-C10 | v4-v6 golden import; v6 round-trip; malformed inputs and atomic failure behavior pass |
-| M4 | C11-C13 | Synthetic conversion passes; full RealSky has 109,400 stars, approved rotation, validation, and notices |
+| M4 | C11-C13, C13E | Synthetic conversion passes; full RealSky has 109,400 stars, approved rotation, validation, and notices; expanded 250k/400k record multisets and Tycho-2 notices pass |
 | M5 | C14-C18 | Golden generation is repeatable across clean processes; complete recipe JSON round-trips |
-| M6 | C19-C22 | External sample renders expected stars with additive overlap and restored caller state |
+| M6 | C19-C22 | External sample renders expected stars with additive overlap and restored caller state, including loading and rendering both expanded 250k and 400k catalogs |
 | M7 | C23-C25 | Both size/bloom/output modes pass; device/rollback/state/allocation checks pass |
 | M8 | C26-C28 | Six valid oriented PNGs and optional recipe export; seam/failure tests pass |
 | M9 | C29-C34 | Interactive real-sky navigation, settings, catalog actions, and session restoration match design |
 | M10 | C35-C36 | UI remains responsive; newest request wins; stale results never publish |
-| M11 | C37-C39 | Timings and reference reports exist; native safety and fault-injection checks pass |
+| M11 | C37-C39 | Timings and reference reports exist (including measured 400k expanded catalog benchmarks at 1080p and 4K); native safety and fault-injection checks pass |
 | M12 | C40-C41 | All 28 acceptance criteria pass; clean source/binary packages contain required docs/notices |
 
 ### Cross-Cutting Concerns

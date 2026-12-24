@@ -11,6 +11,8 @@ Ordering inside transform_row: Sol filter, parallax filter, position parse and
 zero-position check, magnitude parse, distance resolution, color/temperature,
 normalization + single Y negation, HIP/ID mapping, hero flags, spectral mapping.
 
+Paths ending in .csv.gz (case-insensitive) are read as gzip text streams through
+gzip.open; other paths are read as plain UTF-8 text files.
 Physical line numbers use csv.DictReader.line_num (1-based physical line where
 the record ends, equal to the row's physical line for single-line rows). Zero-HIP
 IDs use row.row_index (0-based source data-row ordinal among DictReader rows).
@@ -20,7 +22,9 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
+import gzip
 import math
+import zlib
 from pathlib import Path
 
 from .catalog_format import (
@@ -116,7 +120,7 @@ class HygCsvReader:
     def read_rows(self) -> tuple[HygSourceRow, ...]:
         rows: list[HygSourceRow] = []
         try:
-            with open(self.path, "r", encoding="utf-8", newline="") as handle:
+            with self._open_stream() as handle:
                 reader = csv.DictReader(handle)
                 fieldnames = reader.fieldnames
                 header_line = reader.line_num or 1
@@ -152,7 +156,19 @@ class HygCsvReader:
                 None,
                 f"CSV input is not valid UTF-8: {exc.reason}",
             ) from exc
+        except (EOFError, zlib.error) as exc:
+            raise HygCsvError(
+                "invalid_gzip",
+                None,
+                None,
+                f"Compressed CSV stream ended unexpectedly: {exc}",
+            ) from exc
         return tuple(rows)
+
+    def _open_stream(self):
+        if str(self.path).lower().endswith(".csv.gz"):
+            return gzip.open(self.path, mode="rt", encoding="utf-8", newline="")
+        return open(self.path, "r", encoding="utf-8", newline="")
 
 
 class HygStarTransform:
