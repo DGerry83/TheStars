@@ -47,7 +47,7 @@ TheStars is an embeddable real-time C++ and HLSL library for real-sky and determ
 ### Entity: `CatalogMetadata`
 - **Identity**: parent `CatalogId`.
 - **Lifetime**: persistent.
-- **Attributes**: display name, origin, read-only flag, hero count, Euler rotation, UTC creation value, source name, source version, data license.
+- **Attributes**: display name, origin, read-only flag, custom-name flag, hero count, Euler rotation, UTC creation value, source name, source version, data license, legacy generation seed, eight legacy generation parameters.
 - **Relationships**: contained by `Catalog`.
 
 ### Entity: `StarRecord`

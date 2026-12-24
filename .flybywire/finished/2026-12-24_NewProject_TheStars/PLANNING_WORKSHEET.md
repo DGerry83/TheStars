@@ -12,7 +12,7 @@
 |---|---|---|---|---|
 | `SourceRecordId` | Origin enum + unsigned 64-bit value | `Origin: CatalogOrigin`; `Value: uint64` | Identifies a `StarRecord` within its source | Persistent |
 | `StarRecord` | `SourceRecordId` | `DistancePc: optional float`; `SpectralType: enum`; `Flags: bitset`; `Direction: Vector3`; `ApparentMagnitude: float`; `Color: Color3`; `TemperatureK: float` | Contained by immutable `Catalog` | Persistent |
-| `CatalogMetadata` | Parent `CatalogId` | `DisplayName: UTF-8 string`; `Origin: CatalogOrigin`; `ReadOnly: bool`; `HeroCount: uint32`; `Rotation: EulerDegrees`; `CreatedUtc: string`; `SourceName: string`; `SourceVersion: string`; `DataLicense: string` | Describes one catalog | Persistent |
+| `CatalogMetadata` | Parent `CatalogId` | `DisplayName: UTF-8 string`; `Origin: CatalogOrigin`; `ReadOnly: bool`; `HeroCount: uint32`; `Rotation: EulerDegrees`; `CreatedUtc: string`; `SourceName: string`; `SourceVersion: string`; `DataLicense: string`; `GenerationSeed: int`; `GenerationParams: array<float,8>`; `HasCustomName: bool` | Describes one catalog | Persistent |
 | `Catalog` | Immutable `CatalogId` assigned at publication | `Metadata: CatalogMetadata`; `Stars: immutable vector<StarRecord>`; `RecipeVersion: optional integer` | Owns records; references optional recipe identity | Persistent snapshot |
 | `GenerationSettings` | Value object | Seed, count, magnitude range, hero count, population, color, disc, band, bulge fields from approved Section 9 | Contained by `GenerationRecipe` | Persistent |
 | `GenerationRecipe` | Schema version + algorithm version + settings fingerprint | `SchemaVersion: integer`; `AlgorithmVersion: integer`; `Settings: GenerationSettings` | Reproduces a procedural catalog | Persistent |

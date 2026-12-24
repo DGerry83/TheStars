@@ -8,6 +8,7 @@
 #include "TheStars/Core/StarRecord.h"
 #include "TheStars/Core/ValidationReport.h"
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -63,6 +64,9 @@ static_assert(std::is_same_v<decltype(std::declval<const Catalog>().RecipeVersio
 static_assert(std::is_same_v<decltype(std::declval<const Catalog>().WithId(CatalogId{})), Catalog>);
 static_assert(std::is_copy_constructible_v<Catalog> && std::is_copy_assignable_v<Catalog>);
 static_assert(std::is_move_constructible_v<Catalog> && std::is_move_assignable_v<Catalog>);
+static_assert(std::is_same_v<decltype(CatalogMetadata::GenerationSeed), int>);
+static_assert(std::is_same_v<decltype(CatalogMetadata::GenerationParams), std::array<float, 8>>);
+static_assert(std::is_same_v<decltype(CatalogMetadata::HasCustomName), bool>);
 
 int Failures = 0;
 
@@ -87,6 +91,9 @@ CatalogMetadata MakeMetadata(CatalogOrigin origin, const char* name)
     metadata.SourceName = "HYG";
     metadata.SourceVersion = "v42";
     metadata.DataLicense = "CC BY-SA 4.0";
+    metadata.GenerationSeed = 42;
+    metadata.GenerationParams = {-1.0F, 10.0F, 0.25F, 0.6F, -0.1F, 0.8F, 0.05F, 0.85F};
+    metadata.HasCustomName = true;
     return metadata;
 }
 
@@ -163,7 +170,8 @@ bool SameCatalogContents(const Catalog& a, const Catalog& b)
     const CatalogMetadata& mb = b.Metadata();
     if (ma.DisplayName != mb.DisplayName || ma.Origin != mb.Origin || ma.ReadOnly != mb.ReadOnly || ma.HeroCount != mb.HeroCount ||
         !SameFloatBits(ma.Rotation.X, mb.Rotation.X) || !SameFloatBits(ma.Rotation.Y, mb.Rotation.Y) || !SameFloatBits(ma.Rotation.Z, mb.Rotation.Z) ||
-        ma.CreatedUtc != mb.CreatedUtc || ma.SourceName != mb.SourceName || ma.SourceVersion != mb.SourceVersion || ma.DataLicense != mb.DataLicense)
+        ma.CreatedUtc != mb.CreatedUtc || ma.SourceName != mb.SourceName || ma.SourceVersion != mb.SourceVersion || ma.DataLicense != mb.DataLicense ||
+        ma.GenerationSeed != mb.GenerationSeed || ma.GenerationParams != mb.GenerationParams || ma.HasCustomName != mb.HasCustomName)
     {
         return false;
     }
@@ -265,11 +273,35 @@ int main()
     Check(defaultMetadata.DisplayName.empty() && defaultMetadata.Origin == CatalogOrigin::Procedural && !defaultMetadata.ReadOnly, "CatalogMetadata default name, Procedural origin, ReadOnly=false");
     Check(defaultMetadata.HeroCount == 0 && defaultMetadata.Rotation == EulerDegrees{0.0F, 0.0F, 0.0F}, "CatalogMetadata default HeroCount and Rotation");
     Check(defaultMetadata.CreatedUtc.empty() && defaultMetadata.SourceName.empty() && defaultMetadata.SourceVersion.empty() && defaultMetadata.DataLicense.empty(), "CatalogMetadata default string fields empty");
+    Check(defaultMetadata.GenerationSeed == 0 && defaultMetadata.HasCustomName == false, "CatalogMetadata default GenerationSeed=0 and HasCustomName=false");
+    Check(defaultMetadata.GenerationParams == std::array<float, 8>{}, "CatalogMetadata default GenerationParams all zeros");
 
     const CatalogMetadata metadata = MakeMetadata(CatalogOrigin::Hyg, "Real Sky");
     Check(metadata.DisplayName == "Real Sky" && metadata.Origin == CatalogOrigin::Hyg && metadata.ReadOnly && metadata.HeroCount == 1, "CatalogMetadata explicit fields");
     Check(metadata.Rotation == EulerDegrees{290.0F, 0.0F, 23.33F} && metadata.CreatedUtc == "2026-12-24T00:00:00Z", "CatalogMetadata rotation and CreatedUtc ISO-8601");
     Check(metadata.SourceName == "HYG" && metadata.SourceVersion == "v42" && metadata.DataLicense == "CC BY-SA 4.0", "CatalogMetadata source and license fields");
+    Check(metadata.GenerationSeed == 42 && metadata.HasCustomName, "CatalogMetadata populated GenerationSeed and HasCustomName");
+    constexpr std::size_t minMagIdx = 0;
+    constexpr std::size_t maxMagIdx = 1;
+    constexpr std::size_t magBiasIdx = 2;
+    constexpr std::size_t clusteringIdx = 3;
+    constexpr std::size_t popBiasIdx = 4;
+    constexpr std::size_t mainSeqIdx = 5;
+    constexpr std::size_t redGiantIdx = 6;
+    constexpr std::size_t discFlatIdx = 7;
+    Check(metadata.GenerationParams[minMagIdx] == -1.0F && metadata.GenerationParams[maxMagIdx] == 10.0F, "GenerationParams order 0=minMag 1=maxMag");
+    Check(metadata.GenerationParams[magBiasIdx] == 0.25F && metadata.GenerationParams[clusteringIdx] == 0.6F, "GenerationParams order 2=magBias 3=clustering");
+    Check(metadata.GenerationParams[popBiasIdx] == -0.1F && metadata.GenerationParams[mainSeqIdx] == 0.8F, "GenerationParams order 4=popBias 5=mainSeqStrength");
+    Check(metadata.GenerationParams[redGiantIdx] == 0.05F && metadata.GenerationParams[discFlatIdx] == 0.85F, "GenerationParams order 6=redGiantFrequency 7=discFlatness");
+
+    CatalogMetadata seedChanged = metadata;
+    seedChanged.GenerationSeed = 43;
+    CatalogMetadata paramsChanged = metadata;
+    paramsChanged.GenerationParams[7] = 0.99F;
+    CatalogMetadata customNameChanged = metadata;
+    customNameChanged.HasCustomName = false;
+    Check(seedChanged != metadata && paramsChanged != metadata && customNameChanged != metadata, "CatalogMetadata equality includes GenerationSeed, GenerationParams, HasCustomName");
+    Check(seedChanged.GenerationSeed == 43 && metadata.GenerationSeed == 42, "CatalogMetadata value copy independent for GenerationSeed");
 
     const Catalog defaultCatalog;
     Check(defaultCatalog.Id() == CatalogId{0, 0} && defaultCatalog.IsEmpty() && defaultCatalog.Size() == 0, "Default Catalog empty with zero CatalogId");
@@ -297,6 +329,9 @@ int main()
     const Catalog published = catalog.WithId(assignedId);
     Check(published.Id() == assignedId && catalog.Id() == idA, "WithId returns new Catalog without mutating original");
     Check(published.Metadata() == catalog.Metadata() && published.Stars() == catalog.Stars() && published.RecipeVersion() == catalog.RecipeVersion(), "WithId preserves metadata, stars, recipe version");
+    Check(catalog.Metadata().GenerationSeed == 42 && catalog.Metadata().GenerationParams == metadata.GenerationParams && catalog.Metadata().HasCustomName, "Catalog owns metadata GenerationSeed, GenerationParams, HasCustomName");
+    Check(published.Metadata().GenerationSeed == 42 && published.Metadata().GenerationParams == metadata.GenerationParams && published.Metadata().HasCustomName, "WithId preserves legacy header metadata fields");
+    Check(Catalog{idA, defaultMetadata, inputStars}.Metadata().GenerationSeed == 0 && !Catalog{idA, defaultMetadata, inputStars}.Metadata().HasCustomName, "Catalog metadata inequality for legacy header defaults");
 
     Catalog copyConstructed{catalog};
     Check(copyConstructed == catalog, "Catalog copy constructor equality");

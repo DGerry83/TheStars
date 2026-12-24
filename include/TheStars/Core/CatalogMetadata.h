@@ -2,6 +2,7 @@
 
 #include "MathTypes.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -27,6 +28,12 @@ struct CatalogMetadata
     std::string SourceName;
     std::string SourceVersion;
     std::string DataLicense;
+    int GenerationSeed = 0;
+    // STRC gen_params order: [0] min magnitude, [1] max magnitude, [2] magnitude bias,
+    // [3] clustering, [4] population bias, [5] main-sequence strength,
+    // [6] red-giant frequency, [7] disc flatness.
+    std::array<float, 8> GenerationParams{};
+    bool HasCustomName = false;
 
     bool operator==(const CatalogMetadata&) const = default;
 };

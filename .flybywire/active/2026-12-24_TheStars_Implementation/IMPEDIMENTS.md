@@ -174,3 +174,18 @@
 | C07-D5 | ACCEPT | Apply identical C04-aligned value/header/finiteness checks in decode and encode with exact size match and zero-HIP/None distance mapping. |
 | C07-D6 | ACCEPT | Decode strict UTF-8 up to first NUL; reject embedded NUL and >63/>31 UTF-8 byte strings on encode. |
 | C07-D7 | ACCEPT | Use fixed deterministic 3-star fixtures (seed 42, rotation 0/0/0 v4 and 10/20/30 v5-v6, fixed timestamp/name, non-procedural v6), in-memory negatives, remove `.gitkeep`, and clean caches after final CTest. |
+
+
+### IMP-C03B — Legacy metadata round-trip gap
+
+- **Status**: RESOLVED
+- **Discovered**: After C07, before C08 native codec implementation.
+- **Evidence**: `StrcHeader` in `tools/thestars/catalog_format.py` preserves `generation_seed`, eight `gen_params`, and `HasCustomName`; C++ `CatalogMetadata` in `include/TheStars/Core/CatalogMetadata.h` lacked those disk-representable values. A native decode/encode cycle would therefore lose approved v6 fields.
+- **Resolution**: Added `int GenerationSeed = 0`, `std::array<float, 8> GenerationParams{}` (documented order: min magnitude, max magnitude, magnitude bias, clustering, population bias, main-sequence strength, red-giant frequency, disc flatness), and `bool HasCustomName = false` to `include/TheStars/Core/CatalogMetadata.h` (appended after `DataLicense`; all other C03 APIs unchanged). Extended `tests/Core.Tests/CatalogTests.cpp` for defaults, populated values, exact index ordering, `operator==` inequality per field, catalog/`WithId` metadata preservation, and C04 `SameCatalogContents` field comparison.
+- **Verification Evidence**:
+  - Commands (cached CMake/CTest paths): `cmake --preset windows-msvc`; `cmake --build --preset windows-msvc-debug`; `ctest --preset windows-msvc-debug`; `cmake --build --preset windows-msvc-release`; `ctest --preset windows-msvc-release`.
+  - Debug build: 0 errors; CTest `100% tests passed, 0 tests failed out of 6` (`Generator.Version`, `Python.Smoke`, `Core.CatalogTests`, `Core.MathTests`, `Core.SettingsContractTests`, `Core.SettingsTests`), total 2.40s.
+  - Release build: 0 errors; CTest `100% tests passed, 0 tests failed out of 6`, total 2.36s.
+  - `./build/windows-msvc/Debug/TheStarsGenerator.exe --version` -> `TheStars Generator 0.1.0`; `./build/windows-msvc/Release/TheStarsGenerator.exe --version` -> `TheStars Generator 0.1.0`.
+  - Direct `CatalogTests.exe` (Debug and Release) -> `CatalogTests: all checks passed` (exit 0 both).
+  - Python `__pycache__` / `.pyc` caches under `tools/` and `tests/` removed after final CTest run.
