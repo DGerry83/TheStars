@@ -103,19 +103,6 @@
 | Cinematic Shaders is a read-only source reference. | Avoids accidental changes to the existing KSP project. |
 | No HYG CSV, binary catalog, shader binary, or Cinematic Shaders code has been copied yet. | Extraction scope, attribution, and behavior contracts must be specified first. |
 
-## Proposed, Not Yet Approved
+## Phase 8 Resolution
 
-| Proposal | Reason / tradeoff |
-|---|---|
-| Keep a portable catalog/generation core, a D3D11 renderer, Python conversion tools, and a Win32/D3D11/Dear ImGui generator as separate components. | Accepted in Phase 1. Makes the real-sky data and generation usable without Windows or a GPU while matching the requested standalone preview. |
-| Use MIT for original library code and retain CC BY-SA 4.0 for HYG-derived catalogs. | Matches the source repository's stated licensing; final license files still need review. |
-
-## Open Decisions
-
-- Exact MVP boundary and initial release audience.
-- Whether the first release must match Cinematic Shaders output pixel-for-pixel or only behaviorally.
-- Public API shape: C++ only, stable C ABI, or both.
-- Catalog format evolution and whether names/JSON sidecars belong in the initial library.
-- Required export formats: PNG, DDS, EXR/HDR, and whether a packed cubemap is required in addition to six faces.
-- Performance targets, maximum catalog size, supported GPU feature level, and profiling depth.
-- Settings file format and UI layout/theme details.
+All proposed decisions and open questions were resolved through Phases 1-7. Original code is MIT-licensed; HYG-derived catalogs retain CC BY-SA 4.0 obligations. Dependency versions are pinned during bootstrap and recorded in the dependency manifest. The complete synthesis is in `DESIGN_SPEC.md`.

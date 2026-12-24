@@ -10,7 +10,7 @@ No user questions were asked. Local research was performed first as required.
 
 ## Phase 1
 
-The following questions were presented on 2026-12-24. Answers are pending.
+The following questions were presented on 2026-12-24. Answers are recorded below.
 
 1. **Identity**: Confirm `TheStars`; target C++ game/engine developers and technical artists; pitch: “The real sky and deterministic procedural starfields, rendered with customizable C++/HLSL building blocks.”
 2. **Core intent**: Confirm that users should be able to load the real sky, tune its appearance, generate a deterministic custom sky, preview it interactively, and export reusable assets.
@@ -102,7 +102,7 @@ The following content, asset, and string questions were presented on 2026-12-24.
 32. **Asset inventory**: Propose a full attributed HYG v42 `RealSky.bin` default catalog; HLSL source and compiled shader blobs; default JSON settings/schema; original synthetic CSV/catalog test fixtures; MIT/CC-BY-SA/third-party notices; and generator-created documentation screenshots. No sky textures, models, audio, custom cursors, or custom icon font.
 33. **Asset sources/naming**: Reuse MIT Cinematic Shaders code where appropriate, HYG data under CC BY-SA 4.0 with Astronexus/ESA/Hipparcos attribution, pinned Dear ImGui, system Segoe UI, and original test assets. Use `assets/catalogs/RealSky.bin`, `shaders/*.hlsl`, `assets/config/*.json`, and lower-snake-case tool/data names where practical.
 34. **Placeholder policy**: No placeholder or synthetic data may be presented as the real sky. Synthetic catalogs are test-only and clearly labeled. Missing default data produces an actionable error and procedural generation remains available. Release UI strings and shaders must be final functional assets.
-35. **String table**: Reuse the source starfield labels/tooltips with general-library naming corrections (`Render Starfield`, `Catalog Rotation`, `Hero Star Count`). Add explicit File/View/Export/Help, export, performance, job, confirmation, about, and error strings; Section 7 of the final specification will enumerate every label and message.
+35. **String table**: Reuse the source starfield labels/tooltips with general-library naming corrections (`Catalog Rotation`, `Hero Star Count`). Add explicit File/View/Export/Help, export, performance, job, confirmation, about, and error strings; Section 7 of the final specification enumerates every label and message. The proposed `Render Starfield` toggle was removed by the user's answer.
 36. **Voice/tone**: Concise, neutral, technical sentence case with real units and actionable errors. Use `real-sky`, `procedural`, and `apparent visual magnitude` consistently; exclude Kerbal/lore language and subjective labels such as `Wild West`.
 
 ## Phase 6
