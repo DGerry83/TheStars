@@ -117,3 +117,13 @@ The following configuration, compatibility, and distribution questions were pres
 42. **Documentation**: README quickstart, integration guide, rendering/threading/state contract, catalog format, generation recipes, coordinate conventions, generator manual, export guide, performance guide, licensing/attribution, API reference comments, and a minimal external-consumer example.
 
 Native/UI/data module confirmations included: immutable catalog snapshots; renderer calls confined to its owner thread; ImGui capture flags gate viewport input; explicit little-endian I/O and static layout checks; no framework-specific code in reusable modules.
+
+## Phase 7
+
+The restored v3 `reference/02-architecture-patterns.md` was loaded and used. The following architecture justification questions were presented on 2026-12-24. The user answered **“accept all”**; every recommendation in Q43-Q47 is approved.
+
+43. **Patterns**: Propose explicit State Machines for catalog/generation/export modes; Repository interfaces for catalogs/settings/recipes; a fixed Pipeline for conversion, rendering, and export stages; MVP for the generator; a fallible factory method for multi-stage D3D11 renderer construction; immutable catalog snapshots; and composition-root dependency injection.
+44. **Layering**: Core owns records, settings values, math, validation, and procedural generation. Application owns use cases, job coordination, presenter, and storage/renderer/encoder abstractions. Infrastructure owns `STRC`/JSON stores, WIC, D3D11 renderer/profiler, Win32, and ImGui. Python tools and the minimal consumer remain separate consumers of documented contracts.
+45. **Dependencies**: Core has no external dependencies. Application depends on Core. Infrastructure depends on Core and only the Application abstractions it implements. The D3D11 renderer depends directly on Core for simple external integration. Generator composition wires concrete infrastructure to application services. Cross-language compatibility is verified through format documentation, static assertions, and golden fixtures.
+46. **Anti-pattern controls**: Split the source monolith by responsibility; eliminate global mutable state; confine D3D11/Win32/ImGui types; use setting descriptors/named constants; use direct sequential calls rather than implicit event flow; profile before optimizing; verify duplicated layouts with tests rather than introducing premature code generation.
+47. **Next workflow**: After design approval, return to `ProjectBootstrap.md`, produce the planning worksheet/implementation plan/skeleton/frozen gates, and stop before feature implementation as that workflow requires.

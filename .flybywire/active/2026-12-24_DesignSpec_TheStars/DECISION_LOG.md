@@ -80,6 +80,17 @@
 | Releases use SemVer 2.0 and `vX.Y.Z` tags; schemas and algorithms have independent integer versions. | Supports controlled updates and reproducibility. |
 | Curated `CHANGELOG.md` and integration/rendering/catalog/generation/coordinate/generator/export/performance/licensing docs are required. | Makes the reusable components consumable outside the generator. |
 | Catalog publication uses immutable snapshots; ImGui capture gates viewport input; file I/O is explicit little-endian with layout checks. | Confirms native, UI, and data module constraints. |
+| Use explicit state machines for catalog/generation/export modes. | Their distinct states and guarded transitions meet the State Machine condition. |
+| Use repository abstractions for catalogs/settings/sessions/recipes. | Persistent load/save/query behavior meets the Repository condition and supports in-memory tests. |
+| Use fixed explicit pipelines for conversion, rendering, and export. | Their ordered stages and optional bloom steps meet the Pipeline condition without implicit chain dispatch. |
+| Use MVP for the Dear ImGui generator. | A passive view and presenter separate drawing from testable UI actions. |
+| Use a fallible factory method for D3D11 renderer creation. | Multi-stage resource construction and validation meet the Factory Method condition. |
+| Use immutable catalog snapshots and composition-root dependency injection. | Supports safe worker-to-render publication and explicit concrete dependency selection. |
+| Core owns domain data/math/generation; Application owns use cases/abstractions/presenter; Infrastructure owns platform/file/rendering/UI implementations. | Enforces the approved layered architecture. |
+| `TheStars::D3D11` depends directly on Core; generator composition wires Application to Infrastructure. | Keeps direct integration simple and dependency direction acyclic. |
+| Cross-language layouts use documentation, static assertions, reflection where available, and golden fixtures. | Controls layout drift without premature schema-generation infrastructure. |
+| Split monolithic/global responsibilities, confine platform types, centralize setting descriptors, use direct sequential calls, and profile before optimizing. | Addresses the identified architecture risks using Core Protocols §5.5-5.7. |
+| Next workflow is `ProjectBootstrap.md`, followed later by `PlanImplementation.md`. | Required greenfield route after design-spec approval. |
 | Use FlyByWire, starting with its router. | Required development workflow. |
 | Use Conventional Commits 1.0.0 and document them in `AGENTS.md`. | Required repository procedure. |
 

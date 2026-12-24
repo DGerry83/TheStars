@@ -32,5 +32,4 @@ Not yet defined. Project bootstrap must establish CMake presets and build/test c
 ## Machine Quirks
 
 - `gh` is available at `C:\Program Files\GitHub CLI\gh.exe`.
-- FlyByWire v3 references `reference/templates/ENVIRONMENT.md`, but this v3 installation contains no `reference/` tree. This cache was completed directly from the required fields in `CORE_PROTOCOLS.md` §4.2.
 - The source Cinematic Shaders shader batch file searches older SDK paths and can miss the installed `D:` SDK even though `fxc.exe` is on `PATH`; new tooling should use compiler discovery rather than copy that fixed list.
