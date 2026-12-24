@@ -6,7 +6,7 @@ The repository also contains catalog conversion tools and TheStars Generator, a 
 
 ## Current Status
 
-Implementation is in progress. The current generator executable supports `--version`; canonical catalog/settings contracts and validators are implemented and tested. The remaining milestones are defined in the approved planning artifacts.
+Implementation is in progress. The generator executable supports `--version`; canonical catalog/settings contracts, native STRC I/O, the HYG conversion and validation Python CLIs, and the bundled `RealSky.bin` asset are implemented and tested. The remaining milestones are defined in the approved planning artifacts.
 
 - [Approved design specification](.flybywire/finished/2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md)
 - [Planning worksheet](.flybywire/finished/2026-12-24_NewProject_TheStars/PLANNING_WORKSHEET.md)
@@ -54,6 +54,26 @@ Expected output:
 ```text
 TheStars Generator 0.1.0
 ```
+
+## Catalog Conversion and Validation Quick Start
+
+Python 3.11+ standard-library tools convert HYG v42 CSV to checked `STRC` v6 catalogs and validate `STRC` v4–v6 files. Run from the repository root after CMake configure/build (outputs below go into the existing `build/` directory):
+
+```bash
+python tools/convert_hyg.py --input tests/data/synthetic_stars.csv --output build/doc_synthetic_limit2.bin --limit 2
+python tools/validate_catalog.py build/doc_synthetic_limit2.bin
+```
+
+With an explicit local HYG v42 CSV path, a limited brightest-N conversion and validation is:
+
+```bash
+python tools/convert_hyg.py --input path/to/hyg_v42.csv --output build/real_limited.bin --limit 10000 --name "HYG v42 Sample"
+python tools/validate_catalog.py build/real_limited.bin
+```
+
+For full option details (`--limit`, `--strict`, `--overwrite`, `--name`), full asset rebuild via `tools/build_real_sky.py`, and test/install commands, see [tools/README.md](tools/README.md).
+
+`assets/catalogs/RealSky.bin` contains 109,400 real-sky stars (492 heroes) with catalog rotation `(290, 0, 23.33)` and is derived from the HYG Database v42 by Astronexus (including ESA Hipparcos data), licensed under CC BY-SA 4.0 (data license separate from TheStars' MIT code license). See [DATA_LICENSE.txt](DATA_LICENSE.txt) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Release commands:
 
