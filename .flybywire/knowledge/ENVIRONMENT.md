@@ -27,7 +27,20 @@
 
 ## Build and Test Commands
 
-Not yet defined. Project bootstrap must establish CMake presets and build/test commands using the tools above.
+Run from the project root in Git Bash:
+
+```bash
+CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
+CTEST="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/ctest.exe"
+"$CMAKE" --preset windows-msvc
+"$CMAKE" --build --preset windows-msvc-debug
+"$CTEST" --preset windows-msvc-debug
+```
+
+- Release build: `"$CMAKE" --build --preset windows-msvc-release`
+- Release tests: `"$CTEST" --preset windows-msvc-release`
+- Bootstrap runtime scenario: `./build/windows-msvc/Debug/TheStarsGenerator.exe --version`
+- Expected output: `TheStars Generator 0.1.0`
 
 ## Machine Quirks
 

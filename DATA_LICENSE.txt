@@ -1,0 +1,20 @@
+TheStars real-sky catalog data
+
+The HYG Database (hyg_v42.csv) and derived real-sky catalogs, including
+assets/catalogs/RealSky.bin when distributed, are licensed under:
+
+Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+Copyright (c) Astronexus (HYG Database)
+
+Source: https://github.com/astronexus/HYG-Database
+License: https://creativecommons.org/licenses/by-sa/4.0/
+
+You are free to share and adapt the data under the license terms. Attribution
+and ShareAlike obligations apply to HYG-derived catalogs. TheStars source code
+is licensed separately under the MIT License in LICENSE.
+
+The HYG Database includes data associated with the ESA Hipparcos mission.
+Cinematic Shaders also credits ESA and the Hipparcos satellite for star data.
+
+Procedurally generated catalogs created without HYG data are original works and
+are not HYG derivatives.

@@ -1,0 +1,85 @@
+# TheStars
+
+TheStars is an embeddable real-time C++ and HLSL library for rendering the real sky and deterministic procedural starfields. Its catalog types, generation algorithms, coordinate/color utilities, HLSL, and rendering contracts are designed for direct integration or selective adaptation by other real-time rendering projects.
+
+The repository also contains catalog conversion tools and TheStars Generator, a standalone DirectX/Dear ImGui reference consumer for preview, authoring, save/load, profiling, and cubemap-face export.
+
+## Current Status
+
+The repository is at the project-bootstrap stage. The current executable supports `--version`; implementation milestones are defined in the approved planning artifacts.
+
+- [Approved design specification](.flybywire/finished/2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md)
+- [Planning worksheet](.flybywire/active/2026-12-24_NewProject_TheStars/PLANNING_WORKSHEET.md)
+- [Implementation plan](.flybywire/active/2026-12-24_NewProject_TheStars/IMPLEMENTATION_PLAN.md)
+- [Agent instructions](AGENTS.md)
+
+## Requirements
+
+- Windows 10/11 x64 for the generator and D3D11 renderer.
+- MSVC with C++20 and Visual Studio 18 2026 for the supplied preset.
+- CMake 3.28+.
+- Windows SDK 10.0.22621+.
+- Python 3.11+ for catalog tools and their tests.
+
+The portable Core target uses only the C++ standard library.
+
+## Configure, Build, and Test
+
+With CMake on `PATH`:
+
+```bash
+cmake --preset windows-msvc
+cmake --build --preset windows-msvc-debug
+ctest --preset windows-msvc-debug
+```
+
+On the current development machine, CMake is bundled with Visual Studio rather than on `PATH`. In Git Bash, use:
+
+```bash
+CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
+CTEST="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/ctest.exe"
+"$CMAKE" --preset windows-msvc
+"$CMAKE" --build --preset windows-msvc-debug
+"$CTEST" --preset windows-msvc-debug
+```
+
+Run the bootstrap executable with:
+
+```bash
+./build/windows-msvc/Debug/TheStarsGenerator.exe --version
+```
+
+Expected output:
+
+```text
+TheStars Generator 0.1.0
+```
+
+Release commands:
+
+```bash
+cmake --build --preset windows-msvc-release
+ctest --preset windows-msvc-release
+```
+
+## Repository Layout
+
+- `include/TheStars/` — public Core and D3D11 headers.
+- `src/Core/` — standard-library-only domain logic.
+- `src/Application/` — use cases and abstractions.
+- `src/Infrastructure/` — file formats, rendering, export, UI, and platform implementations.
+- `shaders/` — reusable HLSL source.
+- `tools/` — Python conversion and validation CLIs.
+- `assets/` — catalogs, configuration, data, and templates.
+- `examples/` — external-consumer integrations.
+- `tests/` — native, Python, golden-data, and rendering verification.
+- `docs/` — integration and user documentation.
+- `.flybywire/` — workflow sessions, research, environment, and indices.
+
+## Dependencies
+
+Core has no third-party dependencies. The generator will use Dear ImGui `v1.93.1`; Infrastructure JSON will use nlohmann/json `v3.12.0`. Versions are recorded in `cmake/dependencies.cmake` and dependency acquisition will be pinned before those components are introduced.
+
+## Licensing
+
+Original code is available under the MIT license in `LICENSE`. HYG-derived real-sky catalogs are separately licensed under CC BY-SA 4.0 as described in `DATA_LICENSE.txt`. Third-party credits are recorded in `THIRD_PARTY_NOTICES.md`.

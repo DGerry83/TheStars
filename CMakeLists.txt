@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.28)
+
+project(TheStars VERSION 0.1.0 LANGUAGES CXX)
+
+include(CTest)
+include(cmake/dependencies.cmake)
+
+add_library(TheStarsCore INTERFACE)
+add_library(TheStars::Core ALIAS TheStarsCore)
+set_target_properties(TheStarsCore PROPERTIES EXPORT_NAME Core)
+target_compile_features(TheStarsCore INTERFACE cxx_std_20)
+target_include_directories(
+    TheStarsCore
+    INTERFACE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+)
+
+add_library(TheStarsApplication INTERFACE)
+set_target_properties(TheStarsApplication PROPERTIES EXPORT_NAME Application)
+target_link_libraries(TheStarsApplication INTERFACE TheStarsCore)
+
+if(WIN32)
+    add_library(TheStarsD3D11 INTERFACE)
+    add_library(TheStars::D3D11 ALIAS TheStarsD3D11)
+    set_target_properties(TheStarsD3D11 PROPERTIES EXPORT_NAME D3D11)
+    target_link_libraries(TheStarsD3D11 INTERFACE TheStarsCore d3d11)
+    target_include_directories(
+        TheStarsD3D11
+        INTERFACE
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<INSTALL_INTERFACE:include>
+    )
+
+    add_executable(TheStarsGenerator
+        src/main.cpp
+        src/Composition.cpp
+    )
+    target_compile_features(TheStarsGenerator PRIVATE cxx_std_20)
+    target_link_libraries(TheStarsGenerator PRIVATE TheStarsApplication)
+    if(MSVC)
+        target_compile_options(TheStarsGenerator PRIVATE /W4 /permissive- /EHsc)
+    endif()
+endif()
+
+if(BUILD_TESTING AND TARGET TheStarsGenerator)
+    add_subdirectory(tests)
+endif()
+
+include(cmake/packaging.cmake)

@@ -7,6 +7,21 @@
 - **Project root**: `C:\Users\Matt\source\repos\TheStars`
 - **Primary remote**: `https://github.com/DGerry83/TheStars`
 - **Default branch**: `main`
+- **Approved design**: `.flybywire/finished/2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md`
+- **Implementation plan**: `.flybywire/active/2026-12-24_NewProject_TheStars/IMPLEMENTATION_PLAN.md`
+
+## Repository Layout
+
+- `include/TheStars/` — public Core and D3D11 headers.
+- `src/Core/` — domain logic with no external dependencies.
+- `src/Application/` — use cases and abstractions depending on Core only.
+- `src/Infrastructure/` — file formats, rendering, export, UI, and platform code.
+- `shaders/` — reusable HLSL source.
+- `tools/` — standard-library Python conversion and validation tools.
+- `assets/` — catalogs, configuration, data, and templates.
+- `tests/` — native, Python, golden-data, and rendering verification.
+- `docs/` — integration and user documentation.
+- `.flybywire/active/` — in-flight workflow sessions.
 
 ## Workflow Entry Point
 
@@ -48,4 +63,16 @@ Follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.
 
 ## Build and Test
 
-Build and test commands will be added during project bootstrap. The environment cache records locally available toolchains.
+Run from the repository root in Git Bash on the current development machine:
+
+```bash
+CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
+CTEST="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/ctest.exe"
+"$CMAKE" --preset windows-msvc
+"$CMAKE" --build --preset windows-msvc-debug
+"$CTEST" --preset windows-msvc-debug
+```
+
+Release verification uses `windows-msvc-release` for the build and test presets. If CMake/CTest are on `PATH`, use `cmake` and `ctest` directly with the same preset names.
+
+The bootstrap scenario is `./build/windows-msvc/Debug/TheStarsGenerator.exe --version`, which must print `TheStars Generator 0.1.0`.
