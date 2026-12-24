@@ -60,6 +60,14 @@
 | Status bar exposes catalog/count and generation/frame/GPU timings; exports report per-face progress. | Makes authoring and profiling feedback visible. |
 | Generator supports per-monitor DPI, 100-200% scaling, keyboard navigation, visible focus, and non-color state labels. | Establishes MVP accessibility behavior. |
 | Initial UI is English with centralized strings and UTF-8 paths/names. | Supports future localization without committing to translation/RTL now. |
+| Bundle the full 109,400-star HYG v42 `RealSky.bin` with CC BY-SA 4.0 attribution and approved rotation. | Makes the real sky immediately available and preserves data provenance. |
+| Ship HLSL source, compiled SM 5.0 blobs, default JSON/schema, original synthetic test fixtures, and license notices. | Supports both direct integration and selective adaptation with testable content. |
+| Use system Segoe UI and no custom icon font, sky textures, models, audio, or custom cursors. | Keeps asset dependencies focused on the starfield. |
+| Synthetic data is test-only and never represented as real sky; missing default data produces an actionable error. | Preserves data provenance and clear product behavior. |
+| Reuse source starfield labels with general terminology (`Catalog Rotation`, `Hero Star Count`) and remove `Wild West` wording. | Retains familiarity while presenting a general technical library. |
+| The generator always renders the active sky and has no enable/disable starfield toggle. | Hiding the only rendered content is not useful in the standalone tool; external consumers control whether to call the renderer. |
+| Add centralized menu, generation, export, performance, status, confirmation, about, and error strings. | Supplies a complete maintainable UI string inventory. |
+| UI voice is concise, neutral, technical sentence case with real units and actionable errors. | Matches the library and authoring-tool audience. |
 | Use FlyByWire, starting with its router. | Required development workflow. |
 | Use Conventional Commits 1.0.0 and document them in `AGENTS.md`. | Required repository procedure. |
 

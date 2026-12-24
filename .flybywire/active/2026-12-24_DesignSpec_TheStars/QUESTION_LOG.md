@@ -94,3 +94,13 @@ The following UX questions were presented on 2026-12-24. The user answered **“
 29. **Feedback**: Status bar shows catalog/count plus current generation/frame/GPU timings; save/export toasts; modal actionable errors; disabled-control explanations; per-face export progress. No audio or haptics.
 30. **Accessibility**: Per-monitor DPI awareness, 100/125/150/200% UI scaling, keyboard navigation, visible focus, text/icon-independent state labels, and no required motion. Screen-reader support and a separate high-contrast theme are deferred.
 31. **Localization**: English MVP with centralized strings, UTF-8 paths/catalog names, and wrapping labels. Translation catalogs and RTL layout are deferred.
+
+## Phase 5
+
+The following content, asset, and string questions were presented on 2026-12-24. The user accepted all recommendations except Q35's proposed `Render Starfield` toggle: the generator always renders the active sky, so no enable/disable option will be present. The user's response: **“35 - we can probably eschew the use of the \"enable procedural starfield\" option as not rendering it isn't useful standalone.  Otherwise, accept all”**.
+
+32. **Asset inventory**: Propose a full attributed HYG v42 `RealSky.bin` default catalog; HLSL source and compiled shader blobs; default JSON settings/schema; original synthetic CSV/catalog test fixtures; MIT/CC-BY-SA/third-party notices; and generator-created documentation screenshots. No sky textures, models, audio, custom cursors, or custom icon font.
+33. **Asset sources/naming**: Reuse MIT Cinematic Shaders code where appropriate, HYG data under CC BY-SA 4.0 with Astronexus/ESA/Hipparcos attribution, pinned Dear ImGui, system Segoe UI, and original test assets. Use `assets/catalogs/RealSky.bin`, `shaders/*.hlsl`, `assets/config/*.json`, and lower-snake-case tool/data names where practical.
+34. **Placeholder policy**: No placeholder or synthetic data may be presented as the real sky. Synthetic catalogs are test-only and clearly labeled. Missing default data produces an actionable error and procedural generation remains available. Release UI strings and shaders must be final functional assets.
+35. **String table**: Reuse the source starfield labels/tooltips with general-library naming corrections (`Render Starfield`, `Catalog Rotation`, `Hero Star Count`). Add explicit File/View/Export/Help, export, performance, job, confirmation, about, and error strings; Section 7 of the final specification will enumerate every label and message.
+36. **Voice/tone**: Concise, neutral, technical sentence case with real units and actionable errors. Use `real-sky`, `procedural`, and `apparent visual magnitude` consistently; exclude Kerbal/lore language and subjective labels such as `Wild West`.
