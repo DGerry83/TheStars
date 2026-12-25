@@ -6,11 +6,26 @@
 int main(int argc, char* argv[])
 {
     const TheStars::Composition composition;
-    const auto config = composition.CreateConfig();
 
-    if (argc > 2 || (argc == 2 && std::string_view(argv[1]) != "--version"))
-        return 2;
+    if (argc == 1)
+    {
+        return composition.RunGenerator(false);
+    }
 
-    std::cout << config.ProductName << ' ' << config.Version << '\n';
-    return 0;
+    if (argc == 2)
+    {
+        const std::string_view argument(argv[1]);
+        if (argument == "--version")
+        {
+            std::cout << TheStars::ProductName << ' ' << TheStars::Version << '\n';
+            return 0;
+        }
+        if (argument == "--smoke")
+        {
+            return composition.RunGenerator(true);
+        }
+    }
+
+    std::cerr << "Usage: TheStarsGenerator [--version | --smoke]\n";
+    return 2;
 }

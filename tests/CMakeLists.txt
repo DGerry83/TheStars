@@ -2,6 +2,73 @@ add_test(NAME Generator.Version COMMAND $<TARGET_FILE:TheStarsGenerator> --versi
 set_tests_properties(Generator.Version PROPERTIES PASS_REGULAR_EXPRESSION "TheStars Generator 0\\.1\\.0")
 
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+
+if(TARGET TheStarsGenerator)
+    set(THESTARS_SHELL_SMOKE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/generator_shell_smoke.py")
+    file(GENERATE OUTPUT "${THESTARS_SHELL_SMOKE_SCRIPT}" CONTENT [==[
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+exe = sys.argv[1]
+expected_smoke = (
+    "smoke frames=5 clientWidth=1600 clientHeight=900 minClientWidth=1024 "
+    "minClientHeight=640 resizeVerified=1 blackVerified=1\n"
+)
+
+
+def run(args):
+    result = subprocess.run([exe, *args], cwd=str(work), capture_output=True, text=True, timeout=30)
+    leftovers = list(work.iterdir())
+    if leftovers:
+        raise SystemExit(f"CWD side effects after {args}: {[str(p) for p in leftovers]}")
+    return result
+
+
+with tempfile.TemporaryDirectory(prefix="thestars_c29_shell_") as temp_root:
+    work = Path(temp_root)
+
+    smoke = run(["--smoke"])
+    if smoke.returncode != 0 or smoke.stdout != expected_smoke or smoke.stderr != "":
+        raise SystemExit(
+            f"--smoke failed: rc={smoke.returncode} stdout={smoke.stdout!r} stderr={smoke.stderr!r}"
+        )
+
+    version = run(["--version"])
+    if version.returncode != 0 or version.stdout != "TheStars Generator 0.1.0\n" or version.stderr != "":
+        raise SystemExit(
+            f"--version mismatch: rc={version.returncode} stdout={version.stdout!r} stderr={version.stderr!r}"
+        )
+
+    invalid_cases = [
+        ["--bogus"],
+        ["--help"],
+        ["-h"],
+        ["--version", "extra"],
+        ["--smoke", "extra"],
+        ["extra"],
+        [""],
+    ]
+    for args in invalid_cases:
+        result = run(args)
+        if result.returncode != 2 or result.stdout != "" or "Usage:" not in result.stderr or "TheStarsGenerator" not in result.stderr:
+            raise SystemExit(
+                f"invalid args {args} mismatch: rc={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}"
+            )
+
+print("Generator.ShellSmoke passed: smokeFrames=5 invalidCases=7 versionExact=1 cwdClean=1")
+]==])
+    add_test(
+        NAME Generator.ShellSmoke
+        COMMAND ${Python3_EXECUTABLE} "${THESTARS_SHELL_SMOKE_SCRIPT}" $<TARGET_FILE:TheStarsGenerator>
+    )
+    set_tests_properties(Generator.ShellSmoke PROPERTIES
+        TIMEOUT 60
+        PASS_REGULAR_EXPRESSION "Generator\\.ShellSmoke passed"
+    )
+endif()
+
 add_test(
     NAME Python.Smoke
     COMMAND

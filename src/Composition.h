@@ -8,5 +8,6 @@ class Composition
 {
 public:
     AppConfig CreateConfig() const;
+    int RunGenerator(bool smokeMode) const;
 };
 }

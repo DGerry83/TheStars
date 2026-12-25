@@ -33,7 +33,8 @@
 | C26 | Done | Public face-render API/readback, exact bases, 479-check cubemap tests; IMP-C26 | Debug/Release CTest 20/20; 10/10 repeats; real/expanded face content and state preservation passed; external consumer passed | G3: PASS; G6: PASS | Cubemap rendering complete; WIC/export coordinator next |
 | C27 | Done | Core Image.h, IImageEncoder, WicImageEncoder, 180-check tests; IMP-C27 | Debug/Release CTest 21/21; 20/20 repeats; atomic PNG/COM/failure audits passed; Core/D3D11 WIC-free | G3: PASS; G6: PASS | PNG encoder complete; C28 export workflow next |
 | C28 | Done | Export interface/adapter/coordinator and 158-check tests; real six-PNG/recipe export; IMP-C28 | Debug/Release CTest 22/22; real export deterministic; overwrite/state/package audits passed | G3: PASS; G6: PASS; M8: PASS | M8 complete; generator C29-C34 next |
-| C29-C41 | Pending | - | - | - | Continue through C36 without routine input |
+| C29 | Done | Pinned ImGui/precompiled backend, DPI-aware Win32 shell, generator composition/CLI, shell smoke; IMP-C29 | Online/offline/preset Debug and Release CTest 23/23; interactive and repeat runs passed; native/package audits clean | G3: PASS; G6: PASS | M9 shell ready; C30-C34 build interactive generator |
+| C30-C41 | Pending | - | - | - | Continue through C36 without routine input |
 
 ### Blockers
 
