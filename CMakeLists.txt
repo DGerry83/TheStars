@@ -114,6 +114,17 @@ if(WIN32)
         target_compile_options(TheStarsGenerate PRIVATE /W4 /permissive- /EHsc)
     endif()
 
+    add_executable(TheStarsBenchmark
+        tools/benchmark/main.cpp
+        tools/benchmark/benchmark_io.cpp
+    )
+    target_compile_features(TheStarsBenchmark PRIVATE cxx_std_20)
+    target_link_libraries(TheStarsBenchmark PRIVATE TheStarsCore TheStarsApplication TheStarsInfrastructure TheStarsD3D11)
+    target_compile_definitions(TheStarsBenchmark PRIVATE THESTARS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    if(MSVC)
+        target_compile_options(TheStarsBenchmark PRIVATE /W4 /permissive- /EHsc)
+    endif()
+
     add_subdirectory(examples/MinimalD3D11)
 endif()
 

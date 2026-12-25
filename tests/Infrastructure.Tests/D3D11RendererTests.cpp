@@ -9,6 +9,9 @@
 #include "Infrastructure/Rendering/D3D11/D3D11RenderStateScope.h"
 #include "Infrastructure/Rendering/D3D11/D3D11ResourceFactory.h"
 #include "Infrastructure/Rendering/RendererStatisticsSource.h"
+#include "Application/Performance/BenchmarkRunner.h"
+#include "Application/Performance/IClock.h"
+#include "Infrastructure/Timing/SystemClock.h"
 #include "TheStars/Core/Camera.h"
 #include "TheStars/Core/CatalogValidator.h"
 #include "TheStars/Core/Catalog.h"
@@ -34,6 +37,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -644,6 +648,151 @@ double ApplyMatrixCpuFormula(double x, ToneMapping tm, OutputTransform output)
 {
     double v = (tm == ToneMapping::ACES) ? AcesCpuFormula(x) : x;
     return (output == OutputTransform::Srgb) ? SrgbCpuFormula(v) : v;
+}
+
+struct BenchmarkRealHarness
+{
+    ID3D11Device* Device = nullptr;
+    ID3D11DeviceContext* Context = nullptr;
+    D3D11Renderer* Renderer = nullptr;
+    RenderTarget Target{};
+    ComPtr<ID3D11Query> EventQuery;
+};
+
+Result<None> BenchPrepareReal(void* ctxPtr, const BenchmarkScenario& scenario)
+{
+    auto* h = static_cast<BenchmarkRealHarness*>(ctxPtr);
+    if (scenario.CatalogSnapshot == nullptr) return Result<None>::Failure(Error{ErrorCode::InvalidInput, "null catalog"});
+    const auto setCat = h->Renderer->SetCatalog(*scenario.CatalogSnapshot);
+    if (setCat.HasError()) return setCat;
+    return h->Renderer->ResizeTarget(scenario.Width, scenario.Height);
+}
+
+Result<None> BenchRenderReal(void* ctxPtr, const BenchmarkScenario& scenario)
+{
+    auto* h = static_cast<BenchmarkRealHarness*>(ctxPtr);
+    return h->Renderer->Render(scenario.Camera, scenario.Settings, h->Target);
+}
+
+Result<None> BenchSyncReal(void* ctxPtr)
+{
+    auto* h = static_cast<BenchmarkRealHarness*>(ctxPtr);
+    h->Context->End(h->EventQuery.Get());
+    h->Context->Flush();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+    while (true)
+    {
+        const HRESULT hr = h->Context->GetData(h->EventQuery.Get(), nullptr, 0,
+            static_cast<UINT>(D3D11_ASYNC_GETDATA_DONOTFLUSH));
+        if (hr == S_OK) return Result<None>::Success();
+        if (hr != S_FALSE)
+        {
+            return Result<None>::Failure(Error{ErrorCode::RenderInitializationFailed, "real benchmark event query failed"});
+        }
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return Result<None>::Failure(Error{ErrorCode::RenderInitializationFailed, "real benchmark event query timeout"});
+        }
+        std::this_thread::yield();
+    }
+}
+
+void RunBenchmarkIntegrationChecks(ID3D11Device* device, ID3D11DeviceContext* context)
+{
+    SystemClock systemClock;
+    IClock& clockInterface = systemClock;
+    const MonotonicTimestamp t0 = clockInterface.Now();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const MonotonicTimestamp t1 = clockInterface.Now();
+    Check(t1.count() >= t0.count() && std::isfinite(t1.count()) && (t1 - t0).count() >= 2.0,
+          "SystemClock IClock::Now monotonic non-decreasing in millisecond units");
+
+    RenderTargetFixture rt;
+    Check(CreateRenderTargetFixture(device, 256, 256, rt), "benchmark integration RT fixture created");
+    auto rendererRes = D3D11Renderer::Create(device, context);
+    Check(rendererRes.HasValue(), "benchmark integration D3D11Renderer created");
+    if (!rendererRes.HasValue()) return;
+    auto& renderer = rendererRes.Value();
+    Check(renderer->ResizeTarget(256, 256).HasValue(), "benchmark integration renderer resized");
+
+    BenchmarkRealHarness harness;
+    harness.Device = device;
+    harness.Context = context;
+    harness.Renderer = renderer.get();
+    harness.Target = RenderTarget{rt.Rtv.Get(), 256, 256};
+    D3D11_QUERY_DESC qdesc{};
+    qdesc.Query = D3D11_QUERY_EVENT;
+    Check(SUCCEEDED(device->CreateQuery(&qdesc, harness.EventQuery.GetAddressOf())), "benchmark event query created");
+
+    const std::vector<StarRecord> stars = {
+        MakeStar(1, Vector3{0.0F, 0.0F, 1.0F}, 1.0F, Color3{1.0F, 1.0F, 1.0F}),
+        MakeStar(2, NormalizedVec(0.1F, 0.05F, 1.0F), 2.0F, Color3{1.0F, 0.9F, 0.8F}),
+        MakeStar(3, NormalizedVec(-0.08F, 0.06F, 1.0F), 3.0F, Color3{0.8F, 0.9F, 1.0F})
+    };
+    const Catalog cat = MakeCatalog(stars);
+    const auto catPtr = std::make_shared<const Catalog>(cat);
+
+    std::vector<BenchmarkScenario> scenarios;
+    for (const BloomMode bloom : {BloomMode::Classic, BloomMode::SoftHdr})
+    {
+        BenchmarkScenario s;
+        s.Id = bloom == BloomMode::Classic ? "real-classic" : "real-soft";
+        s.Label = s.Id;
+        s.CatalogKey = "integrationSmall";
+        s.CatalogDisplayName = cat.Metadata().DisplayName;
+        s.CatalogStarCount = cat.Size();
+        s.Width = 256;
+        s.Height = 256;
+        s.Bloom = bloom;
+        s.Settings.Bloom = bloom;
+        s.Settings.SizeMode = (bloom == BloomMode::Classic) ? StarSizeMode::Legacy : StarSizeMode::Angular;
+        s.SizeMode = s.Settings.SizeMode;
+        s.Settings.LegacyPixelSigma = 1.0F;
+        s.CpuGenerationTimeMs = 2.5;
+        s.CpuGenerationTimeValid = true;
+        s.WarmupFrames = 4;
+        s.MeasuredFrames = 16;
+        s.TargetGpuSamples = 16;
+        s.CatalogSnapshot = catPtr;
+        scenarios.push_back(s);
+    }
+
+    RendererStatisticsSource statsAdapter(*renderer);
+    BenchmarkRunner runner(systemClock, statsAdapter);
+    BenchmarkCallbacks callbacks;
+    callbacks.UserContext = &harness;
+    callbacks.PrepareFn = &BenchPrepareReal;
+    callbacks.RenderFn = &BenchRenderReal;
+    callbacks.SyncFn = &BenchSyncReal;
+    BenchmarkRunOptions options;
+    options.ScenarioBudgetMs = 20000.0;
+    BenchmarkRunMetadata metadata;
+    metadata.Mode = "smoke";
+    metadata.DriverRequest = "hardware";
+    metadata.Environment.DriverType = "warp";
+    metadata.Environment.IsHardware = false;
+    metadata.Environment.GpuDriverVersion = "test-env";
+
+    const auto run = runner.Run(scenarios, options, callbacks, metadata);
+    Check(run.HasValue() && run.Value().Complete && run.Value().Scenarios.size() == 2U,
+          "real D3D11Renderer + RendererStatisticsSource + BenchmarkRunner completes both scenarios");
+    if (!run.HasValue()) return;
+    const auto& rep = run.Value();
+    Check(!rep.ReferenceGrade, "integration smoke report ReferenceGrade=false");
+    const auto& classicRes = rep.Scenarios[0];
+    const auto& softRes = rep.Scenarios[1];
+    Check(classicRes.Complete && classicRes.GpuTotalMs.Count == 16 && classicRes.FrameIntervalMs.Count == 16
+              && classicRes.FrameIntervalMs.Valid && classicRes.FrameIntervalMs.Mean > 0.0
+              && classicRes.GpuTotalMs.Valid && classicRes.GpuTotalMs.Min >= 0.0
+              && classicRes.CpuSubmitMs.Count == 16 && classicRes.CpuSubmitMs.Mean >= 0.0,
+          "real Classic benchmark report has 16 unique GPU samples, 16 frame intervals, and separate CPU submit stats");
+    Check(classicRes.PassGpu[0].Valid && classicRes.PassGpu[5].Valid && !classicRes.PassGpu[1].Valid
+              && classicRes.PassGpu[1].Stats.Count == 0,
+          "real Classic pass summary marks only StarSplat and Composite active/valid");
+    Check(softRes.Complete && softRes.GpuTotalMs.Count == 16 && softRes.FrameIntervalMs.Count == 16
+              && softRes.PassGpu[0].Valid && softRes.PassGpu[1].Valid && softRes.PassGpu[2].Valid
+              && softRes.PassGpu[3].Valid && softRes.PassGpu[4].Valid && softRes.PassGpu[5].Valid,
+          "real SoftHdr benchmark report has all six pass summaries valid with 16 samples each");
 }
 
 void TestClassicPresentationAndBloom(ID3D11Device* device, ID3D11DeviceContext* context)
@@ -2292,6 +2441,7 @@ int main()
               "Render after ResetStatistics refreshes FrameSequence=1 and first-frame invalid time");
     }
 
+    RunBenchmarkIntegrationChecks(device.Get(), context.Get());
     TestClassicPresentationAndBloom(device.Get(), context.Get());
     TestSoftHdrPipeline(device.Get(), context.Get());
     TestRealCatalogsAt1080p(device.Get(), context.Get());

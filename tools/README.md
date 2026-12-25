@@ -223,3 +223,14 @@ Expanded `hyg_v42_tycho2_*` files and `hyg_v42_tycho2_400k.csv.gz` combine **HYG
 
 - **C22 (render verification / external consumer acceptance)**: must load and render both `assets/catalogs/hyg_v42_tycho2_250k.bin` and `assets/catalogs/hyg_v42_tycho2_400k.bin` in addition to `RealSky.bin` (recorded in `.flybywire/active/2026-12-24_TheStars_Implementation/EXPANDED_SKY_SCHEDULE.md` for parent application to `CHUNK_MAP.md` and future `CHUNK_C22_CONTRACT.md`).
 - **M11 (performance / benchmark coverage, C38)**: measured benchmarks must include `assets/catalogs/hyg_v42_tycho2_400k.bin` (400,000 stars) at 1080p and 4K with reference hardware/timing reports alongside other catalog sizes.
+
+## Native GPU benchmark CLI (`TheStarsBenchmark`)
+
+`TheStarsBenchmark` (`tools/benchmark/main.cpp`, `tools/benchmark/benchmark_io.cpp`, CMake target `TheStarsBenchmark`, installed to `bin/`) runs deterministic procedural + bundled 400k GPU benchmark matrices with nonblocking D3D11 timing deduplicated by `GpuTimingsFrameSequence` and bounded offscreen `D3D11_QUERY_EVENT` synchronization. See root `README.md` section **GPU Timing Benchmarks (`TheStarsBenchmark`)** for full flags, defaults, exit codes, report schemas, and measurement/synchronization definitions.
+
+Quick commands from repository root after Release build:
+
+```bash
+./build/windows-msvc/Release/TheStarsBenchmark.exe --smoke --output-dir build/benchmarks/smoke --overwrite
+./build/windows-msvc/Release/TheStarsBenchmark.exe --full --driver hardware --output-dir build/benchmarks --overwrite
+```

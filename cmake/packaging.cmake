@@ -26,6 +26,10 @@ if(TARGET TheStarsGenerate)
     install(TARGETS TheStarsGenerate RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
+if(TARGET TheStarsBenchmark)
+    install(TARGETS TheStarsBenchmark RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
 configure_package_config_file(
     cmake/TheStarsConfig.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/TheStarsConfig.cmake"

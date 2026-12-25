@@ -367,3 +367,14 @@ with tempfile.TemporaryDirectory(prefix="thestars_c18_cli_") as temp_root:
     )
     set_tests_properties(CLI.TheStarsGenerate PROPERTIES TIMEOUT 600)
 endif()
+
+if(TARGET TheStarsBenchmark)
+    add_test(
+        NAME CLI.TheStarsBenchmark
+        COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tests/BenchmarkCliSmoke.py" $<TARGET_FILE:TheStarsBenchmark>
+    )
+    set_tests_properties(CLI.TheStarsBenchmark PROPERTIES
+        TIMEOUT 360
+        RUN_SERIAL TRUE
+    )
+endif()
