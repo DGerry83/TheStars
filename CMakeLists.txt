@@ -83,10 +83,12 @@ if(WIN32)
     thestars_add_soft_hdr_shaders(TheStarsD3D11)
     thestars_acquire_imgui()
 
+    file(GLOB_RECURSE THESTARS_GENERATOR_INFRASTRUCTURE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/Infrastructure/Generator/*.cpp")
+    list(FILTER THESTARS_GENERATOR_INFRASTRUCTURE_SOURCES EXCLUDE REGEX "/ImGuiDx11Backend\\.cpp$")
     add_executable(TheStarsGenerator
         src/main.cpp
         src/Composition.cpp
-        src/Infrastructure/Generator/Win32Window.cpp
+        ${THESTARS_GENERATOR_INFRASTRUCTURE_SOURCES}
     )
     target_compile_features(TheStarsGenerator PRIVATE cxx_std_20)
     target_link_libraries(TheStarsGenerator PRIVATE TheStarsApplication TheStarsD3D11 TheStarsImGui ole32)
