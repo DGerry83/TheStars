@@ -43,7 +43,8 @@ enum GeneratorViewActionFlag : std::uint32_t
     kViewActionToggleUiVisible = 1U << 15,
     kViewActionOverwriteConfirmed = 1U << 16,
     kViewActionOverwriteCancelled = 1U << 17,
-    kViewActionDismissError = 1U << 18
+    kViewActionDismissError = 1U << 18,
+    kViewActionCancelGeneration = 1U << 19
 };
 
 struct GeneratorRect

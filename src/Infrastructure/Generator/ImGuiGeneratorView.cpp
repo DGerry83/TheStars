@@ -428,7 +428,6 @@ void ImGuiGeneratorView::DrawMenuBar(const GeneratorViewState& state, GeneratorV
 
     if (ImGui::BeginMenu(TextOf("menu.file")))
     {
-        DisabledGuard generationGate(state.Generation == GenerationState::Running);
         if (ImGui::MenuItem(TextOf("file.loadCatalog"), "Ctrl+O"))
         {
             actions.Flags |= kViewActionLoadCatalogDialog;
@@ -876,7 +875,6 @@ void ImGuiGeneratorView::DrawStarfieldTab(const GeneratorViewState& state, Gener
         }
         ImGui::SameLine();
         {
-            DisabledGuard gate(state.Generation == GenerationState::Running);
             PushScopedId("catalogNewButton");
             if (ImGui::Button(TextOf("catalog.new")))
             {
@@ -1127,7 +1125,7 @@ void ImGuiGeneratorView::DrawStarfieldTab(const GeneratorViewState& state, Gener
     GenerationSettings genDraft = state.Recipe.Settings;
     bool genChanged = false;
     {
-        DisabledGuard genGate(state.ReadOnly || state.Generation == GenerationState::Running);
+        DisabledGuard genGate(state.ReadOnly);
         int seedValue = genDraft.Seed;
         if (SliderIntDesc("generation.seed", "generation.seed", "generation.seedTip", seedValue, 0, 99999))
         {
@@ -1165,17 +1163,29 @@ void ImGuiGeneratorView::DrawStarfieldTab(const GeneratorViewState& state, Gener
     }
 
     {
+        const float fullButtonRowWidth = ImGui::GetContentRegionAvail().x;
+        const float halfButtonWidth = std::max(40.0F, (fullButtonRowWidth - ImGui::GetStyle().ItemSpacing.x) * 0.5F);
         DisabledGuard generateGate(!state.CanGenerate);
         PushScopedId("generateCatalogButton");
-        const char* buttonLabel = state.Generation == GenerationState::Running
-            ? TextOf("generation.generating")
-            : TextOf("generation.generate");
-        if (ImGui::Button(buttonLabel, ImVec2(ImGui::GetContentRegionAvail().x, 0.0F)))
+        if (ImGui::Button(TextOf("generation.generate"), ImVec2(halfButtonWidth, 0.0F)))
         {
             actions.Flags |= kViewActionGenerate;
         }
         DrawItemFocusOutline();
         ImGui::PopID();
+        ImGui::SameLine();
+        DisabledGuard cancelGate(!state.CanCancel);
+        PushScopedId("cancelGenerationButton");
+        if (ImGui::Button(TextOf("generation.cancel"), ImVec2(halfButtonWidth, 0.0F)))
+        {
+            actions.Flags |= kViewActionCancelGeneration;
+        }
+        DrawItemFocusOutline();
+        ImGui::PopID();
+    }
+    if (state.Generation == GenerationState::Running)
+    {
+        ImGui::TextColored(UiPalette::TextPrimary, "%s", TextOf("generation.generating"));
     }
     if (state.GenerationPending)
     {
@@ -1190,7 +1200,7 @@ void ImGuiGeneratorView::DrawStarfieldTab(const GeneratorViewState& state, Gener
 
     DrawSectionHeading("section.advancedGeneration", 0.0F);
     {
-        DisabledGuard advGate(state.ReadOnly || state.Generation == GenerationState::Running);
+        DisabledGuard advGate(state.ReadOnly);
         if (DrawFloatFieldTable(genDraft, kAdvancedGenFloats))
         {
             genChanged = true;

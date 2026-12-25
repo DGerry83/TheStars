@@ -5,6 +5,7 @@
 #include "Application/Generator/GeneratorStateView.h"
 #include "Application/Generator/GeneratorViewState.h"
 #include "Application/Generator/IFileDialog.h"
+#include "Application/Generation/IGenerationExecutor.h"
 
 #include "TheStars/Core/Color.h"
 #include "TheStars/Core/Error.h"
@@ -14,6 +15,7 @@
 #include "TheStars/Core/ProceduralCatalogGenerator.h"
 #include "TheStars/Core/StarRecord.h"
 
+#include <algorithm>
 #include <deque>
 #include <filesystem>
 #include <functional>
@@ -23,12 +25,17 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace
 {
 using namespace TheStars;
+
+static_assert(!std::is_copy_constructible_v<GeneratorPresenter>);
+static_assert(!std::is_move_constructible_v<GeneratorPresenter>);
 
 int Failures = 0;
 int Checks = 0;
@@ -371,6 +378,88 @@ Catalog MakeGeneratedFromRecipe(const GenerationRecipe& recipe)
     return Catalog{CatalogId{0, 0}, std::move(meta), std::move(stars), static_cast<std::uint32_t>(recipe.AlgorithmVersion)};
 }
 
+class FakePresenterExecutor final : public IGenerationExecutor
+{
+public:
+    struct StartedJob
+    {
+        GenerationJobId Id = 0;
+        GenerationRecipe Recipe{};
+        GenerationCompletionCallback Callback;
+    };
+
+    Result<None> Start(
+        GenerationJobId jobId,
+        const GenerationRecipe& recipe,
+        GenerationCompletionCallback completion) override
+    {
+        if (Shutdown_)
+        {
+            return Result<None>::Failure(Error{ErrorCode::InvalidInput, "Fake executor shut down", std::nullopt, std::string("shutdown")});
+        }
+        if (RejectNextStart_)
+        {
+            RejectNextStart_ = false;
+            return Result<None>::Failure(Error{ErrorCode::GenerationFailed, "Injected Start rejection", std::nullopt, std::string("generation")});
+        }
+        Jobs.insert_or_assign(jobId, StartedJob{jobId, recipe, std::move(completion)});
+        StartIds.push_back(jobId);
+        LastStartedRecipe = recipe;
+        ++StartCount;
+        return Result<None>::Success();
+    }
+
+    void Cancel(GenerationJobId jobId) noexcept override
+    {
+        try
+        {
+            CancelledIds.push_back(jobId);
+        }
+        catch (...)
+        {
+        }
+    }
+
+    void Shutdown() noexcept override
+    {
+        if (!Shutdown_)
+        {
+            Shutdown_ = true;
+            ++ShutdownCalls;
+        }
+    }
+
+    bool Deliver(GenerationJobId jobId, Result<Catalog> outcome)
+    {
+        const auto it = Jobs.find(jobId);
+        if (it == Jobs.end() || !it->second.Callback)
+        {
+            return false;
+        }
+        GenerationCompletionCallback callback = it->second.Callback;
+        GenerationRecipe recipe = it->second.Recipe;
+        callback(GenerationCompletion{jobId, std::move(recipe), std::move(outcome)});
+        return true;
+    }
+
+    bool DeliverFromWorkerThread(GenerationJobId jobId, Result<Catalog> outcome)
+    {
+        bool delivered = false;
+        std::thread worker([&]() { delivered = Deliver(jobId, std::move(outcome)); });
+        worker.join();
+        return delivered;
+    }
+
+    std::map<GenerationJobId, StartedJob> Jobs;
+    std::vector<GenerationJobId> StartIds;
+    std::vector<GenerationJobId> CancelledIds;
+    GenerationRecipe LastStartedRecipe{};
+    int StartCount = 0;
+    int ShutdownCalls = 0;
+    bool Shutdown_ = false;
+    bool RejectNextStart_ = false;
+};
+
 struct Harness
 {
     FakeCatalogRepository Catalogs;
@@ -383,16 +472,14 @@ struct Harness
     CatalogPublisher Publisher;
     ExportCoordinator Exporter;
     GeneratorStateView StateView;
+    FakePresenterExecutor Executor;
+    GenerationJobQueue Queue;
 
-    bool UseRealGenerator = false;
-    bool FailGeneration = false;
-    bool ThrowInGeneration = false;
     bool FailDelete = false;
-    int GenerateCalls = 0;
-    std::optional<GenerationRecipe> LastGeneratedRecipe;
 
     Harness()
-        : Exporter(CubeRenderer, Encoder, Recipes)
+        : Exporter(CubeRenderer, Encoder, Recipes),
+          Queue(Executor, Publisher)
     {
     }
 
@@ -414,26 +501,24 @@ struct Harness
                 Catalogs.Stored.erase(path.generic_string());
                 return Result<None>::Success();
             },
-            [this](const GenerationRecipe& recipe) -> Result<Catalog> {
-                ++GenerateCalls;
-                LastGeneratedRecipe = recipe;
-                if (ThrowInGeneration)
-                {
-                    throw std::runtime_error("Simulated generator crash");
-                }
-                if (FailGeneration)
-                {
-                    return Result<Catalog>::Failure(Error{ErrorCode::GenerationFailed, "Injected generation failure", std::nullopt, "seed"});
-                }
-                if (UseRealGenerator)
-                {
-                    return ProceduralCatalogGenerator::Generate(recipe);
-                }
-                return Result<Catalog>::Success(MakeGeneratedFromRecipe(recipe));
-            }};
+            Queue};
         return std::make_unique<GeneratorPresenter>(std::move(deps));
     }
 };
+
+GenerationRecipe RecipeWithSeedCount(int seed, int count)
+{
+    GenerationRecipe recipe;
+    recipe.Settings.Seed = seed;
+    recipe.Settings.Count = count;
+    recipe.Settings.HeroCount = 16;
+    return recipe;
+}
+
+Error CancelledGenerationError()
+{
+    return Error{ErrorCode::Cancelled, "Generation cancelled.", std::nullopt, std::string("generation")};
+}
 
 GenerationSettings SmallValidSettings()
 {
@@ -515,7 +600,7 @@ int main()
         Check(h.StateView.Project(*p).Recipe == GenerationRecipe{} && h.StateView.Project(*p).Generation == GenerationState::Idle,
               "Protected generation edit leaves Recipe and Generation state unchanged");
         Check(h.StateView.Project(*p).Notifications.size() == notificationsBefore, "Protected generation edit adds no notification spam");
-        Check(!p->Generate().HasValue() && h.GenerateCalls == 0, "Generate on protected catalog rejected without calling generator");
+        Check(!p->Generate().HasValue() && h.Executor.StartCount == 0, "Generate on protected catalog rejected without calling generator");
         Check(!p->LoadRecipe(dir / "recipe.json").HasValue(), "LoadRecipe on protected catalog rejected");
         Check(h.Dialogs.OpenTitles.empty(), "Protected LoadRecipe rejected without opening dialog");
 
@@ -609,29 +694,42 @@ int main()
               "Invalid draft settings stored so UI can mark invalid and CanGenerate=false");
         auto genFailInvalid = p->Generate();
         Check(!genFailInvalid.HasValue() && genFailInvalid.Error().Code == ErrorCode::InvalidSettings &&
-                  h.GenerateCalls == 0 && h.StateView.Project(*p).Generation == GenerationState::Pending &&
+                  h.Executor.StartCount == 0 && h.StateView.Project(*p).Generation == GenerationState::Pending &&
                   h.StateView.Project(*p).ActiveCatalog == visibleBefore && h.StateView.Project(*p).LastError.has_value(),
-              "Generate with invalid draft fails InvalidSettings without calling generator or losing active catalog");
+              "Generate with invalid draft fails InvalidSettings without submitting or losing active catalog");
         Check(h.StateView.Project(*p).LastError->Field == std::optional<std::string>{"generation.count"} &&
                   h.StateView.Project(*p).StatusStringId == "error.invalidSettings",
               "Invalid recipe error preserves C06 field and error.invalidSettings status");
 
-        // Valid pending Generate -> Running -> Idle and publishes new snapshot
+        // Valid pending Generate -> Running on submit -> Pump applies published success -> Idle
         p->SetGenerationSettings(custom);
         const std::uint64_t reqBefore = h.StateView.Project(*p).GenerationRequestId;
-        Check(p->Generate().HasValue(), "Generate with valid pending settings succeeds");
+        Check(p->Generate().HasValue(), "Generate with valid pending settings submits successfully");
+        const GenerationJobId firstJobId = h.Executor.StartIds.back();
+        auto runningGen = h.StateView.Project(*p);
+        Check(h.Executor.StartCount == 1 && h.Executor.LastStartedRecipe.Settings.Count == 128 &&
+                  h.Executor.LastStartedRecipe.Settings.HeroCount == 32,
+              "Queue Submit called executor Start once with complete draft recipe snapshot");
+        Check(runningGen.Generation == GenerationState::Running && runningGen.ActiveCatalog == visibleBefore &&
+                  h.Publisher.Snapshot() == visibleBefore && runningGen.GenerationRequestId == firstJobId &&
+                  firstJobId == reqBefore + 1 && runningGen.StatusStringId == "generation.generating" &&
+                  runningGen.GenerationProgress == 0.0 && runningGen.CanGenerate && runningGen.CanCancel,
+              "Generate returns Running immediately after submit while active catalog and publisher stay on prior sky");
+        Check(h.Executor.Deliver(firstJobId, Result<Catalog>::Success(MakeGeneratedFromRecipe(h.Executor.Jobs.at(firstJobId).Recipe))) &&
+                  h.StateView.Project(*p).ActiveCatalog == visibleBefore && h.StateView.Project(*p).Generation == GenerationState::Running,
+              "Worker completion callback before Pump only buffers in queue and does not mutate presenter/publisher");
+        p->PumpGeneration();
         auto afterGen = h.StateView.Project(*p);
-        Check(h.GenerateCalls == 1 && h.LastGeneratedRecipe.has_value() && h.LastGeneratedRecipe->Settings.Count == 128,
-              "Injected generator called once with complete draft recipe snapshot");
         Check(afterGen.Generation == GenerationState::Idle && afterGen.CatalogState == CatalogLoadState::Ready &&
                   afterGen.ActiveCatalog != visibleBefore && h.Publisher.Snapshot() == afterGen.ActiveCatalog &&
                   afterGen.ActiveStarCount == 128 && afterGen.ActiveHeroCount == 32 &&
-                  afterGen.GenerationRequestId == reqBefore + 1 && afterGen.IsDirty && afterGen.ActiveCatalogPath.empty(),
-              "Generate success publishes new snapshot, clears save path, marks dirty and returns Running->Idle");
+                  afterGen.GenerationRequestId == firstJobId && afterGen.IsDirty && afterGen.ActiveCatalogPath.empty(),
+              "Pump applies newest success snapshot, clears save path, marks dirty and returns Running->Idle");
         Check(afterGen.GenerationProgress == 1.0 && afterGen.LastGenerationElapsedMs >= 0.0 &&
-                  !afterGen.LastError.has_value() && afterGen.Notifications.back().StringId == "status.generationComplete" &&
+                  !afterGen.LastError.has_value() && !afterGen.CanCancel && afterGen.StatusStringId == "status.generationComplete" &&
+                  afterGen.Notifications.back().StringId == "status.generationComplete" &&
                   afterGen.Notifications.back().Text.rfind("Generated 128 stars in ", 0) == 0,
-              "Generate success records progress, elapsed ms and exact status.generationComplete prefix");
+              "Generate success records progress 1, elapsed ms and exact status.generationComplete prefix");
 
         // Save generated catalog -> dirty cleared
         const std::filesystem::path generatedSave = dir / "generated.bin";
@@ -639,30 +737,44 @@ int main()
                   h.StateView.Project(*p).ActiveCatalogPath == generatedSave,
               "SaveCatalogAs of generated catalog saves via CatalogSaver and clears dirty flag");
 
-        // Generation failure and exception preserve previous active catalog and return Running -> Idle
+        // Generation failure preserves previous active catalog; Idle vs Pending per unapplied draft
         const auto beforeGenFail = h.StateView.Project(*p).ActiveCatalog;
         GenerationSettings nextSettings = custom;
         nextSettings.Seed = 777;
         p->SetGenerationSettings(nextSettings);
-        h.FailGeneration = true;
-        auto failedGen = p->Generate();
-        Check(!failedGen.HasValue() && failedGen.Error().Code == ErrorCode::GenerationFailed &&
-                  h.StateView.Project(*p).Generation == GenerationState::Idle &&
-                  h.StateView.Project(*p).ActiveCatalog == beforeGenFail &&
+        Check(p->Generate().HasValue(), "Failure test job submitted");
+        const GenerationJobId failJobId = h.Executor.StartIds.back();
+        h.Executor.Deliver(failJobId, Result<Catalog>::Failure(Error{
+            ErrorCode::GenerationFailed, "Injected generation failure", std::nullopt, std::string("seed")}));
+        p->PumpGeneration();
+        const auto afterFailPending = h.StateView.Project(*p);
+        Check(afterFailPending.Generation == GenerationState::Pending && afterFailPending.GenerationPending &&
+                  afterFailPending.ActiveCatalog == beforeGenFail &&
                   h.Publisher.Snapshot() == beforeGenFail &&
-                  h.StateView.Project(*p).LastError->Code == ErrorCode::GenerationFailed,
-              "Generator failure returns to Idle and preserves active catalog and publisher snapshot");
+                  afterFailPending.LastError.has_value() &&
+                  afterFailPending.LastError->Code == ErrorCode::GenerationFailed &&
+                  afterFailPending.LastError->Field == std::optional<std::string>{"seed"} &&
+                  afterFailPending.StatusStringId == "status.generationPending" &&
+                  afterFailPending.ActiveCatalogPath == generatedSave &&
+                  !afterFailPending.IsDirty,
+              "Executor failure with edited draft preserves catalog/path/dirty and returns Pending with actionable error");
 
-        h.FailGeneration = false;
-        h.ThrowInGeneration = true;
-        auto thrownGen = p->Generate();
-        Check(!thrownGen.HasValue() && thrownGen.Error().Code == ErrorCode::GenerationFailed &&
-                  h.StateView.Project(*p).Generation == GenerationState::Idle &&
-                  h.StateView.Project(*p).ActiveCatalog == beforeGenFail,
-              "Throwing generator caught inside presenter and returns GenerationFailed without changing catalog");
+        GenerationSettings revertCustom = custom;
+        p->SetGenerationSettings(revertCustom);
+        Check(h.StateView.Project(*p).Generation == GenerationState::Idle, "Revert to base draft clears unapplied Pending");
+        p->Generate();
+        const GenerationJobId failJob2 = h.Executor.StartIds.back();
+        h.Executor.Deliver(failJob2, Result<Catalog>::Failure(Error{
+            ErrorCode::GenerationFailed, "Injected idle failure", std::nullopt, std::string("seed")}));
+        p->PumpGeneration();
+        const auto afterFailIdle = h.StateView.Project(*p);
+        Check(afterFailIdle.Generation == GenerationState::Idle && afterFailIdle.ActiveCatalog == beforeGenFail &&
+                  afterFailIdle.LastError.has_value() && afterFailIdle.LastError->Code == ErrorCode::GenerationFailed &&
+                  afterFailIdle.StatusStringId == "status.ready",
+              "Failure with no unapplied draft returns Running -> Idle and preserves catalog");
     }
 
-    // Default generator callback invokes real C17 ProceduralCatalogGenerator
+    // Real C17 result delivered through executor callback and owner pump
     {
         Harness h;
         auto p = h.MakePresenter();
@@ -670,17 +782,18 @@ int main()
         small.Count = 64;
         small.HeroCount = 16;
         p->SetGenerationSettings(small);
-        GeneratorPresenterDependencies deps{
-            h.Catalogs, h.Recipes, h.SettingsRepo, h.Sessions, h.Publisher, h.Exporter, h.Dialogs, {}, {}};
-        GeneratorPresenter defaultGenPresenter(std::move(deps));
-        defaultGenPresenter.SetGenerationSettings(small);
-        Check(defaultGenPresenter.Generate().HasValue(), "Default GenerateCatalog callback runs real C17 generator");
-        auto view = h.StateView.Project(defaultGenPresenter);
+        Check(p->Generate().HasValue(), "Submit job for real C17 result");
+        const GenerationJobId jobId = h.Executor.StartIds.back();
+        auto realResult = ProceduralCatalogGenerator::Generate(h.Executor.Jobs.at(jobId).Recipe);
+        Check(realResult.HasValue() && h.Executor.Deliver(jobId, std::move(realResult)),
+              "Compute direct C17 reference catalog and deliver via executor callback");
+        p->PumpGeneration();
+        auto view = h.StateView.Project(*p);
         Check(view.ActiveCatalog != nullptr && view.ActiveCatalog->Size() == 64 &&
                   view.ActiveCatalog->Metadata().HeroCount == 16 &&
                   view.ActiveCatalog->Metadata().Origin == CatalogOrigin::Procedural &&
                   !view.ActiveCatalog->Metadata().ReadOnly,
-              "Real C17 generator produced 64 procedural stars and 16 heroes published through CatalogPublisher");
+              "C17 generator catalog applied through queue pump and publisher");
     }
 
     // Recipe load/save, round-trip, dialog cancel/error semantics
@@ -937,6 +1050,382 @@ int main()
         Check(p->SetUiVisible(false).HasValue() && !h.StateView.Project(*p).UiVisible &&
                   p->ToggleUiVisible().HasValue() && h.StateView.Project(*p).UiVisible,
               "SetUiVisible and ToggleUiVisible update view UiVisible flag");
+    }
+
+    // C36: overlapping Generate, supersession, stale/duplicate drops, owner-thread completion
+    {
+        Harness h;
+        auto p = h.MakePresenter();
+        const std::filesystem::path basePath = dir / "async_base.bin";
+        h.Catalogs.Stored[basePath.generic_string()] = MakeCatalog("Async Base", false);
+        p->LoadCatalog(basePath);
+        const auto baseCatalog = h.StateView.Project(*p).ActiveCatalog;
+
+        const auto r1 = RecipeWithSeedCount(3101, 64);
+        const auto r2 = RecipeWithSeedCount(3102, 80);
+        const auto r3 = RecipeWithSeedCount(3103, 96);
+        p->SetGenerationSettings(r1.Settings);
+        const auto r1Queue = p->Generate();
+        const GenerationJobId job1 = h.Executor.StartIds.at(0);
+        Check(r1Queue.HasValue() && h.Queue.ActiveJobId() == job1 &&
+                  h.StateView.Project(*p).GenerationRequestId == job1,
+              "Generate submits to GenerationJobQueue and stores returned queue job ID");
+
+        Check(h.Executor.DeliverFromWorkerThread(job1, Result<Catalog>::Success(MakeGeneratedFromRecipe(r1))),
+              "Deliver job 1 completion from spawned worker thread");
+        const auto prePump = h.StateView.Project(*p);
+        Check(prePump.Generation == GenerationState::Running && prePump.ActiveCatalog == baseCatalog &&
+                  h.Publisher.Snapshot() == baseCatalog && prePump.StatusStringId == "generation.generating",
+              "Worker-thread completion callback does not mutate presenter or publisher before owner Pump");
+        p->PumpGeneration();
+        const auto afterJob1 = h.StateView.Project(*p);
+        Check(afterJob1.Generation == GenerationState::Idle && afterJob1.ActiveCatalog != baseCatalog &&
+                  afterJob1.ActiveCatalog->Metadata().GenerationSeed == 3101 &&
+                  afterJob1.ActiveCatalog->Size() == 64 && h.Publisher.Snapshot() == afterJob1.ActiveCatalog,
+              "Owner-thread PumpGeneration applies job 1 success via queue listener and publisher");
+
+        p->SetGenerationSettings(r2.Settings);
+        p->Generate();
+        const GenerationJobId job2 = h.Executor.StartIds.at(1);
+        Check(p->SetGenerationSettings(r3.Settings).HasValue() &&
+                  h.StateView.Project(*p).Generation == GenerationState::Running,
+              "Draft edit while job 2 running keeps Generation Running");
+        Check(p->Generate().HasValue(), "Overlapping Generate while Running is accepted for supersession");
+        const GenerationJobId job3 = h.Executor.StartIds.at(2);
+        Check(job3 != job2 && job3 > job2 && h.StateView.Project(*p).GenerationRequestId == job3 &&
+                  h.Queue.ActiveJobId() == job3 && h.StateView.Project(*p).Generation == GenerationState::Running &&
+                  h.StateView.Project(*p).CanGenerate,
+              "Superseding job 3 becomes active queue job and Generate stays available");
+
+        const auto beforeStale = h.StateView.Project(*p);
+        h.Executor.Deliver(job2, Result<Catalog>::Success(MakeGeneratedFromRecipe(r2)));
+        p->PumpGeneration();
+        h.Executor.Deliver(job2, Result<Catalog>::Failure(Error{ErrorCode::GenerationFailed, "stale fail"}));
+        p->PumpGeneration();
+        h.Executor.Deliver(job2, Result<Catalog>::Failure(CancelledGenerationError()));
+        p->PumpGeneration();
+        h.Executor.Deliver(job1, Result<Catalog>::Success(MakeGeneratedFromRecipe(r1)));
+        p->PumpGeneration();
+        Check(h.StateView.Project(*p) == beforeStale && h.Publisher.Snapshot() == beforeStale.ActiveCatalog,
+              "Late stale success/failure/cancel and duplicate old completions leave entire view and publisher unchanged");
+
+        p->PumpGeneration();
+        h.Executor.Deliver(job3, Result<Catalog>::Success(MakeGeneratedFromRecipe(r3)));
+        p->PumpGeneration();
+        const auto afterJob3 = h.StateView.Project(*p);
+        Check(afterJob3.Generation == GenerationState::Idle && afterJob3.ActiveCatalog != nullptr &&
+                  afterJob3.ActiveCatalog->Metadata().GenerationSeed == 3103 &&
+                  afterJob3.ActiveCatalog->Size() == 96 && afterJob3.Recipe.Settings.Seed == 3103 &&
+                  h.Publisher.Snapshot() == afterJob3.ActiveCatalog,
+              "Newest job 3 catalog becomes active and published");
+        const auto dupBefore = afterJob3;
+        h.Executor.Deliver(job3, Result<Catalog>::Success(MakeGeneratedFromRecipe(r2)));
+        p->PumpGeneration();
+        Check(h.StateView.Project(*p) == dupBefore,
+              "Duplicate late completion for already-completed current job dropped without changing view");
+    }
+
+    // C36: edits during running work, BaseRecipe update to submitted recipe, LoadRecipe during run, invalid supersede guard
+    {
+        Harness h;
+        auto p = h.MakePresenter();
+        const std::filesystem::path basePath = dir / "edit_base.bin";
+        h.Catalogs.Stored[basePath.generic_string()] = MakeCatalog("Edit Base", false);
+        p->LoadCatalog(basePath);
+
+        const auto r1 = RecipeWithSeedCount(3201, 64);
+        const auto r2 = RecipeWithSeedCount(3202, 64);
+        p->SetGenerationSettings(r1.Settings);
+        p->Generate();
+        const GenerationJobId job1 = h.Executor.StartIds.at(0);
+        p->SetGenerationSettings(r2.Settings);
+        const auto editingView = h.StateView.Project(*p);
+        Check(editingView.Generation == GenerationState::Running && !editingView.GenerationPending &&
+                  editingView.Recipe.Settings.Seed == 3202 && editingView.StatusStringId == "generation.generating" &&
+                  editingView.CanGenerate,
+              "Editing generation settings during running work keeps Running and updates draft recipe");
+        h.Executor.Deliver(job1, Result<Catalog>::Success(MakeGeneratedFromRecipe(r1)));
+        p->PumpGeneration();
+        const auto afterEditSuccess = h.StateView.Project(*p);
+        Check(afterEditSuccess.Generation == GenerationState::Pending && afterEditSuccess.GenerationPending &&
+                  afterEditSuccess.ActiveCatalog->Metadata().GenerationSeed == 3201 &&
+                  afterEditSuccess.Recipe.Settings.Seed == 3202 &&
+                  afterEditSuccess.StatusStringId == "status.generationComplete" &&
+                  !afterEditSuccess.Notifications.empty() &&
+                  afterEditSuccess.Notifications.back().StringId == "status.generationComplete",
+              "Accepted success with edited draft keeps edits, sets base to submitted recipe, shows Pending + complete status");
+        p->SetGenerationSettings(r1.Settings);
+        Check(h.StateView.Project(*p).Generation == GenerationState::Idle &&
+                  h.StateView.Project(*p).StatusStringId == "status.ready",
+              "BaseRecipe updated to SubmittedRecipe: reverting draft to r1 yields Idle instead of Pending");
+        p->SetGenerationSettings(r2.Settings);
+
+        const auto r3 = RecipeWithSeedCount(3203, 64);
+        p->SetGenerationSettings(r3.Settings);
+        p->Generate();
+        const GenerationJobId job2 = h.Executor.StartIds.at(1);
+        p->SetGenerationSettings(RecipeWithSeedCount(3209, 64).Settings);
+        p->SetGenerationSettings(r3.Settings);
+        h.Executor.Deliver(job2, Result<Catalog>::Success(MakeGeneratedFromRecipe(r3)));
+        p->PumpGeneration();
+        Check(h.StateView.Project(*p).Generation == GenerationState::Idle &&
+                  h.StateView.Project(*p).ActiveCatalog->Metadata().GenerationSeed == 3203,
+              "Draft edited back to submitted recipe during run finishes Idle");
+
+        const std::filesystem::path loadedRecipePath = dir / "loaded_during_run.recipe.json";
+        GenerationRecipe recipeToLoad = RecipeWithSeedCount(3250, 80);
+        h.Recipes.Stored[loadedRecipePath.generic_string()] = recipeToLoad;
+        p->Generate();
+        const GenerationJobId job3 = h.Executor.StartIds.at(2);
+        Check(p->LoadRecipe(loadedRecipePath).HasValue() &&
+                  h.StateView.Project(*p).Generation == GenerationState::Running &&
+                  h.StateView.Project(*p).Recipe == recipeToLoad,
+              "LoadRecipe during running job edits draft and keeps Running");
+        Check(p->CancelGeneration().HasValue() && h.StateView.Project(*p).Generation == GenerationState::Pending,
+              "Explicit cancel after draft edit leaves unapplied draft Pending");
+        (void)job3;
+
+        const auto r4 = RecipeWithSeedCount(3260, 64);
+        p->SetGenerationSettings(r4.Settings);
+        p->Generate();
+        const GenerationJobId job4 = h.Executor.StartIds.at(3);
+        const int startCountBeforeInvalid = h.Executor.StartCount;
+        p->SetGenerationSettings(RecipeWithSeedCount(3261, 0).Settings);
+        const auto badGen = p->Generate();
+        Check(!badGen.HasValue() && badGen.Error().Code == ErrorCode::InvalidSettings &&
+                  h.Executor.StartCount == startCountBeforeInvalid &&
+                  h.StateView.Project(*p).CanCancel &&
+                  h.StateView.Project(*p).Generation == GenerationState::Running &&
+                  h.Queue.ActiveJobId() == job4,
+              "Rejected invalid Generate during Running does not cancel or submit and leaves prior job running");
+        p->SetGenerationSettings(r4.Settings);
+        h.Executor.Deliver(job4, Result<Catalog>::Success(MakeGeneratedFromRecipe(r4)));
+        p->PumpGeneration();
+        Check(h.StateView.Project(*p).ActiveCatalog->Metadata().GenerationSeed == 3260 &&
+                  !h.StateView.Project(*p).LastError.has_value(),
+              "Prior job completes and clears transient invalid-draft error after recovery");
+    }
+
+    // C36: explicit Cancel quiet / idle no-op / worker Cancelled outcome quiet
+    {
+        Harness h;
+        auto p = h.MakePresenter();
+        const std::filesystem::path basePath = dir / "cancel_base.bin";
+        h.Catalogs.Stored[basePath.generic_string()] = MakeCatalog("Cancel Base", false);
+        p->LoadCatalog(basePath);
+        const auto baseView = h.StateView.Project(*p);
+        const auto rCancel = RecipeWithSeedCount(3301, 64);
+        p->SetGenerationSettings(rCancel.Settings);
+        p->Generate();
+        const GenerationJobId job1 = h.Executor.StartIds.at(0);
+        Check(p->CancelGeneration().HasValue(), "Explicit CancelGeneration returns Success");
+        const auto afterCancel = h.StateView.Project(*p);
+        Check(afterCancel.Generation == GenerationState::Pending && afterCancel.GenerationPending &&
+                  !afterCancel.CanCancel && afterCancel.CanGenerate &&
+                  afterCancel.StatusStringId == "status.generationCancelled" &&
+                  !afterCancel.LastError.has_value() &&
+                  afterCancel.ActiveCatalog == baseView.ActiveCatalog &&
+                  afterCancel.IsDirty == baseView.IsDirty &&
+                  h.Publisher.Snapshot() == baseView.ActiveCatalog &&
+                  !afterCancel.Notifications.empty() &&
+                  afterCancel.Notifications.back().StringId == "status.generationCancelled" &&
+                  afterCancel.Notifications.back().Severity == NotificationSeverity::Info &&
+                  afterCancel.Notifications.back().Text == "Generation cancelled." &&
+                  std::find(h.Executor.CancelledIds.begin(), h.Executor.CancelledIds.end(), job1) != h.Executor.CancelledIds.end(),
+              "Explicit Cancel is quiet Info, reports status.generationCancelled, leaves draft Pending and preserves catalog");
+
+        h.Executor.Deliver(job1, Result<Catalog>::Failure(CancelledGenerationError()));
+        p->PumpGeneration();
+        Check(h.StateView.Project(*p) == afterCancel,
+              "Late cancelled completion after explicit CancelCurrent does not change view or notifications");
+
+        const auto idleBeforeCancel = afterCancel;
+        Check(p->CancelGeneration().HasValue() && h.StateView.Project(*p) == idleBeforeCancel,
+              "CancelGeneration with no active job is a quiet no-op");
+
+        GenerationSettings baseSettings = baseView.Recipe.Settings;
+        p->SetGenerationSettings(baseSettings);
+        Check(h.StateView.Project(*p).Generation == GenerationState::Idle, "Draft reverted to base before clean cancel test");
+        p->Generate();
+        const GenerationJobId job2 = h.Executor.StartIds.at(1);
+        (void)job2;
+        p->CancelGeneration();
+        Check(h.StateView.Project(*p).Generation == GenerationState::Idle &&
+                  h.StateView.Project(*p).StatusStringId == "status.generationCancelled",
+              "Explicit Cancel with draft equal to base returns to Idle and still reports generationCancelled");
+
+        p->SetGenerationSettings(rCancel.Settings);
+        p->Generate();
+        const GenerationJobId job3 = h.Executor.StartIds.at(2);
+        h.Executor.Deliver(job3, Result<Catalog>::Failure(CancelledGenerationError()));
+        Check(h.StateView.Project(*p).Generation == GenerationState::Running,
+              "Worker Cancelled outcome buffered until Pump");
+        p->PumpGeneration();
+        const auto afterWorkerCancel = h.StateView.Project(*p);
+        Check(afterWorkerCancel.Generation == GenerationState::Pending &&
+                  afterWorkerCancel.StatusStringId == "status.generationCancelled" &&
+                  !afterWorkerCancel.LastError.has_value() &&
+                  afterWorkerCancel.ActiveCatalog == baseView.ActiveCatalog &&
+                  afterWorkerCancel.Notifications.back().Severity == NotificationSeverity::Info,
+              "Worker Cancelled outcome handled quietly with Info notification and no error modal");
+    }
+
+    // C36: invalidation on New/Load/Delete/RestoreSession including failed attempts
+    {
+        auto expectLateJobDropped = [&](Harness& h, GeneratorPresenter& p, GenerationJobId staleJobId, const char* label) {
+            const auto before = h.StateView.Project(p);
+            const auto notificationsBefore = before.Notifications.size();
+            h.Executor.Deliver(staleJobId, Result<Catalog>::Success(MakeGeneratedFromRecipe(RecipeWithSeedCount(3999, 96))));
+            p.PumpGeneration();
+            const auto after = h.StateView.Project(p);
+            Check(after.ActiveCatalog == before.ActiveCatalog && after.ActiveCatalogPath == before.ActiveCatalogPath &&
+                      after.LastError == before.LastError && after.StatusStringId == before.StatusStringId &&
+                      after.Generation == before.Generation && after.Notifications.size() == notificationsBefore &&
+                      h.Queue.ActiveJobId() == 0,
+                  label);
+        };
+
+        {
+            Harness h;
+            auto p = h.MakePresenter();
+            const std::filesystem::path catPath = dir / "inv_cat.bin";
+            h.Catalogs.Stored[catPath.generic_string()] = MakeCatalog("Inv Cat", false);
+            p->LoadCatalog(catPath);
+            p->SetGenerationSettings(RecipeWithSeedCount(3401, 64).Settings);
+            p->Generate();
+            const auto j = h.Executor.StartIds.at(0);
+            Check(p->NewProceduralSky().HasValue() && h.Queue.ActiveJobId() == 0 && !h.StateView.Project(*p).CanCancel &&
+                      h.StateView.Project(*p).Generation == GenerationState::Pending,
+                  "NewProceduralSky during running work cancels queue job and sets Pending draft");
+            expectLateJobDropped(h, *p, j, "Late success after NewProceduralSky cannot overwrite active state");
+
+            p->SetGenerationSettings(RecipeWithSeedCount(3402, 64).Settings);
+            p->Generate();
+            const auto j2 = h.Executor.StartIds.at(1);
+            Check(p->LoadCatalog(catPath).HasValue() && h.Queue.ActiveJobId() == 0 &&
+                      h.StateView.Project(*p).ActiveCatalogPath == catPath &&
+                      h.StateView.Project(*p).Generation == GenerationState::Idle,
+                  "Successful LoadCatalog during running work invalidates job and returns Generation Idle");
+            expectLateJobDropped(h, *p, j2, "Late success after LoadCatalog cannot overwrite loaded catalog");
+
+            const std::filesystem::path otherPath = dir / "inv_other.bin";
+            h.Catalogs.Stored[otherPath.generic_string()] = MakeCatalog("Inv Other", false);
+            p->LoadCatalog(otherPath);
+            p->SetGenerationSettings(RecipeWithSeedCount(3403, 64).Settings);
+            p->Generate();
+            const auto j3 = h.Executor.StartIds.at(2);
+            Check(!p->LoadCatalog(dir / "missing_during_run.bin").HasValue() && h.Queue.ActiveJobId() == 0 &&
+                      h.StateView.Project(*p).ActiveCatalogPath == otherPath &&
+                      h.StateView.Project(*p).LastError.has_value() &&
+                      h.StateView.Project(*p).LastError->Code == ErrorCode::FileReadFailed,
+                  "Failed LoadCatalog during running work cancels job, preserves catalog and records load error");
+            expectLateJobDropped(h, *p, j3, "Late success after failed LoadCatalog cannot overwrite state or error");
+
+            const std::filesystem::path delPath = dir / "inv_delete.bin";
+            h.Catalogs.Stored[delPath.generic_string()] = MakeCatalog("Inv Delete", false);
+            p->LoadCatalog(delPath);
+            p->SetGenerationSettings(RecipeWithSeedCount(3404, 64).Settings);
+            p->Generate();
+            const auto j4 = h.Executor.StartIds.at(3);
+            h.FailDelete = true;
+            Check(!p->DeleteActiveCatalog().HasValue() && h.Queue.ActiveJobId() == 0 &&
+                      h.StateView.Project(*p).ActiveCatalog != nullptr &&
+                      h.StateView.Project(*p).ActiveCatalogPath == delPath,
+                  "Failed DeleteActiveCatalog during running work cancels job and preserves catalog");
+            expectLateJobDropped(h, *p, j4, "Late success after failed DeleteActiveCatalog cannot overwrite catalog");
+            h.FailDelete = false;
+
+            p->Generate();
+            const auto j5 = h.Executor.StartIds.at(4);
+            Check(p->DeleteActiveCatalog().HasValue() && h.Queue.ActiveJobId() == 0 &&
+                      h.StateView.Project(*p).ActiveCatalog == nullptr,
+                  "Successful DeleteActiveCatalog during running work cancels job and clears active catalog");
+            const auto afterDelete = h.StateView.Project(*p);
+            h.Executor.Deliver(j5, Result<Catalog>::Success(MakeGeneratedFromRecipe(RecipeWithSeedCount(3998, 80))));
+            p->PumpGeneration();
+            Check(h.StateView.Project(*p).ActiveCatalog == nullptr &&
+                      h.StateView.Project(*p).Notifications.size() == afterDelete.Notifications.size(),
+                  "Late success after DeleteActiveCatalog cannot recreate active catalog");
+
+            const std::filesystem::path sessionCatPath = dir / "inv_session_cat.bin";
+            h.Catalogs.Stored[sessionCatPath.generic_string()] = MakeCatalog("Session Inv Cat", false);
+            SessionState sess;
+            sess.ActiveCatalogPath = sessionCatPath;
+            sess.ViewportCamera = ViewportCameraState{5.0F, -3.0F, 50.0F};
+            h.Sessions.Stored = sess;
+            p->Generate();
+            const auto j6 = h.Executor.StartIds.at(5);
+            Check(p->RestoreSession((dir / "session_invalid_test.json")).HasValue() && h.Queue.ActiveJobId() == 0 &&
+                      h.StateView.Project(*p).ActiveCatalogPath == sessionCatPath,
+                  "Successful RestoreSession during running work invalidates job");
+            expectLateJobDropped(h, *p, j6, "Late success after RestoreSession cannot overwrite restored catalog");
+
+            SessionState badSess;
+            badSess.ActiveCatalogPath = dir / "missing_session_cat.bin";
+            h.Sessions.Stored = badSess;
+            p->LoadCatalog(sessionCatPath);
+            p->SetGenerationSettings(RecipeWithSeedCount(3405, 64).Settings);
+            p->Generate();
+            const auto j7 = h.Executor.StartIds.at(6);
+            Check(!p->RestoreSession((dir / "session_invalid_test.json")).HasValue() && h.Queue.ActiveJobId() == 0 &&
+                      h.StateView.Project(*p).ActiveCatalogPath == sessionCatPath,
+                  "Failed RestoreSession during running work cancels job and preserves prior catalog");
+            expectLateJobDropped(h, *p, j7, "Late success after failed RestoreSession cannot overwrite catalog");
+        }
+    }
+
+    // C36: Start rejection preserves prior running job; idempotent ShutdownGeneration & destructor join
+    {
+        Harness h;
+        {
+            auto p = h.MakePresenter();
+            p->SetGenerationSettings(RecipeWithSeedCount(3501, 64).Settings);
+            p->Generate();
+            const GenerationJobId job1 = h.Executor.StartIds.at(0);
+            h.Executor.RejectNextStart_ = true;
+            p->SetGenerationSettings(RecipeWithSeedCount(3502, 64).Settings);
+            const auto rejected = p->Generate();
+            Check(!rejected.HasValue() && h.Queue.ActiveJobId() == job1 &&
+                      h.StateView.Project(*p).GenerationRequestId == job1 &&
+                      h.StateView.Project(*p).Generation == GenerationState::Running &&
+                      h.Executor.StartCount == 1,
+                  "Rejected executor Start during supersession leaves prior running job and request ID intact");
+            h.Executor.Deliver(job1, Result<Catalog>::Success(MakeGeneratedFromRecipe(RecipeWithSeedCount(3501, 64))));
+            p->PumpGeneration();
+            Check(h.StateView.Project(*p).Generation == GenerationState::Pending &&
+                      h.StateView.Project(*p).ActiveCatalog != nullptr &&
+                      h.StateView.Project(*p).ActiveCatalog->Metadata().GenerationSeed == 3501 &&
+                      h.StateView.Project(*p).Recipe.Settings.Seed == 3502 &&
+                      !h.StateView.Project(*p).LastError.has_value(),
+                  "Prior job 1 still completes and publishes its recipe after rejected supersede rollback; draft 3502 stays Pending");
+
+            p->SetGenerationSettings(RecipeWithSeedCount(3503, 64).Settings);
+            p->Generate();
+            const GenerationJobId job3 = h.Executor.StartIds.at(1);
+            p->ShutdownGeneration();
+            p->ShutdownGeneration();
+            Check(h.Executor.ShutdownCalls == 1 && h.Queue.IsShutdown() && h.Queue.ActiveJobId() == 0 &&
+                      h.StateView.Project(*p).Generation == GenerationState::Idle && !h.StateView.Project(*p).CanCancel,
+                  "Explicit ShutdownGeneration is idempotent, shuts down queue and joins executor once");
+            const auto afterShutdown = h.StateView.Project(*p);
+            h.Executor.Deliver(job3, Result<Catalog>::Success(MakeGeneratedFromRecipe(RecipeWithSeedCount(3503, 64))));
+            p->PumpGeneration();
+            Check(h.StateView.Project(*p) == afterShutdown && !p->Generate().HasValue(),
+                  "No completion applied after ShutdownGeneration and further Generate rejected");
+        }
+        Check(h.Executor.ShutdownCalls == 1, "Presenter destructor after explicit Shutdown does not double-shutdown executor");
+    }
+
+    {
+        Harness h;
+        {
+            auto p = h.MakePresenter();
+            p->SetGenerationSettings(RecipeWithSeedCount(3601, 64).Settings);
+            p->Generate();
+            Check(h.Queue.ActiveJobId() != 0, "Destructor test job running before presenter destruction");
+        }
+        Check(h.Executor.ShutdownCalls == 1 && h.Queue.IsShutdown() && h.Queue.ActiveJobId() == 0,
+              "Presenter destructor without explicit Shutdown cancels, removes listener and joins queue executor");
     }
 
     if (Failures != 0)

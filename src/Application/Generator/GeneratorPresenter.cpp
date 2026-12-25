@@ -2,9 +2,9 @@
 
 #include "Application/Settings/ApplicationSettingsValidator.h"
 #include "TheStars/Core/GenerationSettingsValidator.h"
-#include "TheStars/Core/ProceduralCatalogGenerator.h"
 #include "TheStars/Core/RenderSettingsValidator.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -50,12 +50,16 @@ GeneratorPresenter::GeneratorPresenter(GeneratorPresenterDependencies dependenci
       Exporter_(&dependencies.Exporter),
       Dialogs_(&dependencies.Dialogs),
       DeleteFile_(std::move(dependencies.DeleteFile)),
-      GenerateFn_(dependencies.GenerateCatalog
-          ? std::move(dependencies.GenerateCatalog)
-          : GenerateCatalogFn([](const GenerationRecipe& recipe) {
-                return ProceduralCatalogGenerator::Generate(recipe);
-            }))
+      Queue_(&dependencies.GenerationQueue)
 {
+    Queue_->SetCompletionListener([this](GenerationJobId jobId, Result<std::shared_ptr<const Catalog>> outcome) {
+        ApplyGenerationCompletion(jobId, std::move(outcome));
+    });
+}
+
+GeneratorPresenter::~GeneratorPresenter()
+{
+    ShutdownGeneration();
 }
 
 CatalogPublisher& GeneratorPresenter::Publisher() noexcept
@@ -70,6 +74,16 @@ bool GeneratorPresenter::EffectiveReadOnly() const noexcept
         return false;
     }
     return ActiveCatalog_ != nullptr && ActiveCatalog_->Metadata().ReadOnly && !ProtectionUnlocked_;
+}
+
+bool GeneratorPresenter::HasUnappliedDraftRelativeToBase() const noexcept
+{
+    return Recipe_.Settings != BaseRecipe_.Settings || Recipe_.AlgorithmVersion != BaseRecipe_.AlgorithmVersion;
+}
+
+GenerationState GeneratorPresenter::RestingGenerationState() const noexcept
+{
+    return HasUnappliedDraftRelativeToBase() ? GenerationState::Pending : GenerationState::Idle;
 }
 
 void GeneratorPresenter::AddNotification(
@@ -88,6 +102,7 @@ void GeneratorPresenter::RecordFailure(const Error& error, const std::string& st
 
 Result<None> GeneratorPresenter::NewProceduralSky()
 {
+    InvalidateGenerationForExternalChange();
     Recipe_ = GenerationRecipe{};
     Rotation_ = EulerDegrees{0.0F, 0.0F, 0.0F};
     ActiveCatalogPath_.clear();
@@ -107,6 +122,7 @@ Result<None> GeneratorPresenter::NewProceduralSky()
 
 Result<None> GeneratorPresenter::LoadCatalog(const std::filesystem::path& path)
 {
+    InvalidateGenerationForExternalChange();
     CatalogState_ = CatalogLoadState::Loading;
     StatusStringId_ = "status.loadingCatalog";
 
@@ -275,6 +291,7 @@ Result<None> GeneratorPresenter::DeleteActiveCatalog()
         return Result<None>::Failure(error);
     }
 
+    InvalidateGenerationForExternalChange();
     auto deleted = DeleteFile_(path);
     if (!deleted.HasValue())
     {
@@ -338,6 +355,12 @@ Result<None> GeneratorPresenter::SetGenerationSettings(const GenerationSettings&
     }
 
     Recipe_.Settings = settings;
+    if (ActiveGenerationJobId_ != 0)
+    {
+        Generation_ = GenerationState::Running;
+        StatusStringId_ = "generation.generating";
+        return Result<None>::Success();
+    }
     if (settings != BaseRecipe_.Settings || Recipe_.AlgorithmVersion != BaseRecipe_.AlgorithmVersion)
     {
         Generation_ = GenerationState::Pending;
@@ -399,80 +422,11 @@ Result<None> GeneratorPresenter::SetExportOptions(const ExportDefaults& options)
     return Result<None>::Success();
 }
 
-Result<None> GeneratorPresenter::RunGenerateInternal()
-{
-    Generation_ = GenerationState::Running;
-    ++GenerationRequestId_;
-    GenerationProgress_ = 0.0;
-
-    const auto startTime = std::chrono::steady_clock::now();
-    Result<Catalog> generated = [&]() -> Result<Catalog> {
-        try
-        {
-            return GenerateFn_(Recipe_);
-        }
-        catch (const std::exception& ex)
-        {
-            return Result<Catalog>::Failure(MakeError(ErrorCode::GenerationFailed, ex.what(), "generation"));
-        }
-        catch (...)
-        {
-            return Result<Catalog>::Failure(MakeError(ErrorCode::GenerationFailed, "Generator threw an unknown exception.", "generation"));
-        }
-    }();
-    const auto endTime = std::chrono::steady_clock::now();
-
-    if (!generated.HasValue())
-    {
-        Generation_ = GenerationState::Idle;
-        GenerationProgress_ = 0.0;
-        const Error error = generated.Error();
-        const std::string id = error.Code == ErrorCode::InvalidSettings
-            ? "error.invalidSettings"
-            : (error.Code == ErrorCode::Cancelled ? "status.generationCancelled" : "");
-        if (!id.empty())
-        {
-            StatusStringId_ = id;
-        }
-        RecordFailure(error, id, "Generation failed: " + error.Message);
-        return Result<None>::Failure(error);
-    }
-
-    auto published = Publisher_->Publish(generated.Value());
-    if (!published.HasValue())
-    {
-        Generation_ = GenerationState::Idle;
-        GenerationProgress_ = 0.0;
-        const Error error = published.Error();
-        RecordFailure(error, "", "Generation failed: " + error.Message);
-        return Result<None>::Failure(error);
-    }
-
-    const double elapsedMs = std::chrono::duration<double, std::milli>(endTime - startTime).count();
-    ActiveCatalog_ = published.Value();
-    CatalogState_ = CatalogLoadState::Ready;
-    NewProceduralDraft_ = false;
-    ActiveCatalogPath_.clear();
-    IsDirty_ = true;
-    BaseRecipe_ = Recipe_;
-    Generation_ = GenerationState::Idle;
-    GenerationProgress_ = 1.0;
-    LastGenerationElapsedMs_ = elapsedMs;
-    LastError_.reset();
-    StatusStringId_ = "status.generationComplete";
-    const long long roundedMs = static_cast<long long>(std::llround(elapsedMs));
-    AddNotification(
-        "status.generationComplete",
-        "Generated " + std::to_string(ActiveCatalog_->Size()) + " stars in " + std::to_string(roundedMs) + " ms.",
-        NotificationSeverity::Success);
-    return Result<None>::Success();
-}
-
 Result<None> GeneratorPresenter::Generate()
 {
-    if (Generation_ == GenerationState::Running)
+    if (ShutdownGenerationCalled_)
     {
-        return Result<None>::Failure(MakeError(ErrorCode::GenerationFailed, "Generation is already running.", "generation"));
+        return Result<None>::Failure(MakeError(ErrorCode::InvalidInput, "Generation is shut down.", "shutdown"));
     }
     if (EffectiveReadOnly())
     {
@@ -489,7 +443,165 @@ Result<None> GeneratorPresenter::Generate()
         return Result<None>::Failure(error);
     }
 
-    return RunGenerateInternal();
+    auto submitted = Queue_->Submit(Recipe_);
+    if (!submitted.HasValue())
+    {
+        Error error = submitted.Error();
+        if (error.Code == ErrorCode::InvalidSettings)
+        {
+            StatusStringId_ = "error.invalidSettings";
+            RecordFailure(error, "error.invalidSettings", "Invalid settings: " + error.Message);
+        }
+        else
+        {
+            RecordFailure(error, "", "Generation failed: " + error.Message);
+        }
+        return Result<None>::Failure(error);
+    }
+
+    GenerationSubmitTime_ = std::chrono::steady_clock::now();
+    GenerationRequestId_ = submitted.Value();
+    ActiveGenerationJobId_ = submitted.Value();
+    SubmittedRecipe_ = Recipe_;
+    Generation_ = GenerationState::Running;
+    GenerationProgress_ = 0.0;
+    StatusStringId_ = "generation.generating";
+    return Result<None>::Success();
+}
+
+Result<None> GeneratorPresenter::CancelGeneration()
+{
+    if (ActiveGenerationJobId_ == 0)
+    {
+        return Result<None>::Success();
+    }
+
+    ActiveGenerationJobId_ = 0;
+    Queue_->CancelCurrent();
+    ApplyQuietCancelledState();
+    return Result<None>::Success();
+}
+
+void GeneratorPresenter::PumpGeneration()
+{
+    if (ShutdownGenerationCalled_)
+    {
+        return;
+    }
+    (void)Queue_->Pump();
+}
+
+void GeneratorPresenter::ShutdownGeneration() noexcept
+{
+    try
+    {
+        ActiveGenerationJobId_ = 0;
+        Generation_ = GenerationState::Idle;
+        GenerationProgress_ = 0.0;
+        Queue_->SetCompletionListener({});
+        if (!ShutdownGenerationCalled_)
+        {
+            ShutdownGenerationCalled_ = true;
+            Queue_->Shutdown();
+        }
+    }
+    catch (...)
+    {
+    }
+}
+
+void GeneratorPresenter::ApplyQuietCancelledState()
+{
+    Generation_ = RestingGenerationState();
+    GenerationProgress_ = 0.0;
+    LastError_.reset();
+    StatusStringId_ = "status.generationCancelled";
+    AddNotification("status.generationCancelled", "Generation cancelled.", NotificationSeverity::Info);
+}
+
+void GeneratorPresenter::ApplyGenerationCompletion(
+    GenerationJobId jobId,
+    Result<std::shared_ptr<const Catalog>> outcome)
+{
+    if (ActiveGenerationJobId_ == 0 || jobId != ActiveGenerationJobId_ || Generation_ != GenerationState::Running)
+    {
+        return;
+    }
+
+    ActiveGenerationJobId_ = 0;
+    if (outcome.HasError())
+    {
+        const Error error = outcome.Error();
+        if (error.Code == ErrorCode::Cancelled)
+        {
+            ApplyQuietCancelledState();
+            return;
+        }
+
+        Generation_ = RestingGenerationState();
+        GenerationProgress_ = 0.0;
+        if (error.Code == ErrorCode::InvalidSettings)
+        {
+            StatusStringId_ = "error.invalidSettings";
+            RecordFailure(error, "error.invalidSettings", "Invalid settings: " + error.Message);
+        }
+        else
+        {
+            RecordFailure(error, "", "Generation failed: " + error.Message);
+            StatusStringId_ = Generation_ == GenerationState::Pending
+                ? "status.generationPending"
+                : (ActiveCatalog_ != nullptr ? "status.ready" : "status.noCatalog");
+        }
+        return;
+    }
+
+    const std::shared_ptr<const Catalog> catalog = outcome.Value();
+    if (catalog == nullptr)
+    {
+        Generation_ = RestingGenerationState();
+        GenerationProgress_ = 0.0;
+        const Error error = MakeError(ErrorCode::GenerationFailed, "Generation returned an empty catalog snapshot.", "generation");
+        StatusStringId_ = "status.generationPending";
+        RecordFailure(error, "", "Generation failed: " + error.Message);
+        return;
+    }
+
+    const double elapsedMs = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - GenerationSubmitTime_).count();
+    ActiveCatalog_ = catalog;
+    CatalogState_ = CatalogLoadState::Ready;
+    NewProceduralDraft_ = false;
+    ActiveCatalogPath_.clear();
+    IsDirty_ = true;
+    BaseRecipe_ = SubmittedRecipe_;
+    Generation_ = RestingGenerationState();
+    GenerationProgress_ = 1.0;
+    LastGenerationElapsedMs_ = elapsedMs;
+    LastError_.reset();
+    StatusStringId_ = "status.generationComplete";
+    const long long roundedMs = std::max(0LL, static_cast<long long>(std::llround(elapsedMs)));
+    AddNotification(
+        "status.generationComplete",
+        "Generated " + std::to_string(ActiveCatalog_->Size()) + " stars in " + std::to_string(roundedMs) + " ms.",
+        NotificationSeverity::Success);
+}
+
+void GeneratorPresenter::InvalidateGenerationForExternalChange()
+{
+    const bool hadActive = ActiveGenerationJobId_ != 0;
+    ActiveGenerationJobId_ = 0;
+    if (hadActive)
+    {
+        Queue_->CancelCurrent();
+    }
+    Generation_ = RestingGenerationState();
+    if (hadActive)
+    {
+        GenerationProgress_ = 0.0;
+        StatusStringId_ = Generation_ == GenerationState::Pending
+            ? "status.generationPending"
+            : (ActiveCatalog_ != nullptr ? "status.ready" : "status.noCatalog");
+    }
 }
 
 Result<None> GeneratorPresenter::LoadRecipe(const std::filesystem::path& path)
@@ -514,12 +626,20 @@ Result<None> GeneratorPresenter::LoadRecipe(const std::filesystem::path& path)
     }
 
     Recipe_ = loaded.Value();
-    Generation_ = (Recipe_.Settings != BaseRecipe_.Settings || Recipe_.AlgorithmVersion != BaseRecipe_.AlgorithmVersion)
-        ? GenerationState::Pending
-        : GenerationState::Idle;
-    if (Generation_ == GenerationState::Pending)
+    if (ActiveGenerationJobId_ != 0)
     {
-        StatusStringId_ = "status.generationPending";
+        Generation_ = GenerationState::Running;
+        StatusStringId_ = "generation.generating";
+    }
+    else
+    {
+        Generation_ = HasUnappliedDraftRelativeToBase()
+            ? GenerationState::Pending
+            : GenerationState::Idle;
+        if (Generation_ == GenerationState::Pending)
+        {
+            StatusStringId_ = "status.generationPending";
+        }
     }
     LastError_.reset();
     return Result<None>::Success();
@@ -723,6 +843,7 @@ Result<None> GeneratorPresenter::SaveSettings(const std::filesystem::path& path,
 
 Result<None> GeneratorPresenter::RestoreSession(const std::filesystem::path& path)
 {
+    InvalidateGenerationForExternalChange();
     auto loaded = SessionLoader_.Load(path);
     if (!loaded.HasValue())
     {

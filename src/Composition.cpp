@@ -10,12 +10,14 @@
 #include "Infrastructure/Persistence/JsonRecipeRepository.h"
 #include "Infrastructure/Persistence/JsonSettingsRepository.h"
 #include "Infrastructure/Persistence/JsonSessionRepository.h"
+#include "Infrastructure/Generation/StandardGenerationExecutor.h"
 #include "Infrastructure/Export/WicImageEncoder.h"
 #include "Infrastructure/Export/D3D11CubemapRenderer.h"
 #include "Core/Rendering/CoordinateTransform.h"
 
 #include "Application/Catalog/CatalogPublisher.h"
 #include "Application/Export/ExportCoordinator.h"
+#include "Application/Generation/GenerationJobQueue.h"
 #include "Application/Generator/GeneratorPresenter.h"
 #include "Application/Generator/GeneratorStateView.h"
 
@@ -37,6 +39,7 @@
 #include "TheStars/Core/Camera.h"
 #include "TheStars/Core/Catalog.h"
 #include "TheStars/Core/Error.h"
+#include "TheStars/Core/ProceduralCatalogGenerator.h"
 #include "TheStars/Core/RenderSettings.h"
 #include "TheStars/Core/Result.h"
 #include "TheStars/D3D11/D3D11Renderer.h"
@@ -44,7 +47,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -52,10 +58,12 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -870,6 +878,68 @@ std::filesystem::path NormalizedComparePath(const std::filesystem::path& path)
     const auto abs = std::filesystem::absolute(path, ec);
     return (ec ? path : abs).lexically_normal();
 }
+
+constexpr int kAsyncSmokeBlockedSeed = 720001;
+constexpr int kAsyncSmokeSupersededSeed = 720002;
+
+struct SmokeGenerationGate
+{
+    std::mutex Mutex;
+    std::condition_variable Cv;
+    bool Gate1Entered = false;
+    bool ReleaseGate1 = false;
+    bool Gate2Entered = false;
+    bool ReleaseGate2 = false;
+    std::atomic<int> ActiveWorkCalls{0};
+
+    void ReleaseAll()
+    {
+        {
+            std::lock_guard<std::mutex> lock(Mutex);
+            ReleaseGate1 = true;
+            ReleaseGate2 = true;
+        }
+        Cv.notify_all();
+    }
+
+    bool WaitEntered(bool firstGate, std::chrono::milliseconds timeout)
+    {
+        std::unique_lock<std::mutex> lock(Mutex);
+        return Cv.wait_for(lock, timeout, [this, firstGate] {
+            return firstGate ? Gate1Entered : Gate2Entered;
+        });
+    }
+};
+
+struct SmokeGateReleaseOnExit final
+{
+    SmokeGenerationGate* Gate = nullptr;
+    ~SmokeGateReleaseOnExit()
+    {
+        if (Gate != nullptr)
+        {
+            Gate->ReleaseAll();
+        }
+    }
+};
+
+struct AsyncSmokeMetrics
+{
+    int blockedFramesRendered = 0;
+    int blockedCatalogPreserved = 0;
+    int editDuringRunKeptRunning = 0;
+    int cancelQuiet = 0;
+    int cancelLeftDraftPending = 0;
+    int lateCancelPreservedCatalog = 0;
+    int supersededKeptRunningOnEdit = 0;
+    int displacedAndStalePublishedCount = 0;
+    int newestCanonicalParity = 0;
+    int newestGenerationIdleAndCompleteStatus = 0;
+    int framesWhileNewestRunning = 0;
+    int elapsedMsPositive = 0;
+    int realSkyRestoredAfterAsync = 0;
+    int shutdownJoinedBeforePersist = 0;
+};
 }
 
 namespace TheStars
@@ -993,6 +1063,46 @@ int Composition::RunGenerator(bool smokeMode) const
             return Result<None>::Success();
         };
 
+        SmokeGenerationGate smokeGate;
+        GenerationWorkFn smokeWorkFn;
+        if (smokeMode)
+        {
+            smokeWorkFn = [&smokeGate](const GenerationRecipe& recipe, const std::atomic<bool>& cancelFlag) -> Result<Catalog> {
+                struct WorkCallCountGuard final
+                {
+                    std::atomic<int>& Count;
+                    ~WorkCallCountGuard() { Count.fetch_sub(1, std::memory_order_relaxed); }
+                };
+                smokeGate.ActiveWorkCalls.fetch_add(1, std::memory_order_relaxed);
+                WorkCallCountGuard countGuard{smokeGate.ActiveWorkCalls};
+
+                const int seed = recipe.Settings.Seed;
+                if (seed == kAsyncSmokeBlockedSeed || seed == kAsyncSmokeSupersededSeed)
+                {
+                    std::unique_lock<std::mutex> lock(smokeGate.Mutex);
+                    if (seed == kAsyncSmokeBlockedSeed)
+                    {
+                        smokeGate.Gate1Entered = true;
+                        smokeGate.Cv.notify_all();
+                        smokeGate.Cv.wait_for(lock, std::chrono::seconds(10), [&smokeGate] {
+                            return smokeGate.ReleaseGate1;
+                        });
+                    }
+                    else
+                    {
+                        smokeGate.Gate2Entered = true;
+                        smokeGate.Cv.notify_all();
+                        smokeGate.Cv.wait_for(lock, std::chrono::seconds(10), [&smokeGate] {
+                            return smokeGate.ReleaseGate2;
+                        });
+                    }
+                }
+                return ProceduralCatalogGenerator::Generate(recipe, &cancelFlag);
+            };
+        }
+
+        StandardGenerationExecutor generationExecutor(smokeWorkFn);
+        GenerationJobQueue generationQueue(generationExecutor, publisher);
         GeneratorPresenter presenter(GeneratorPresenterDependencies{
             catalogRepo,
             recipeRepo,
@@ -1002,7 +1112,8 @@ int Composition::RunGenerator(bool smokeMode) const
             exporter,
             fileDialogs,
             deleteFile,
-            GenerateCatalogFn{}});
+            generationQueue});
+        SmokeGateReleaseOnExit smokeGateReleaseGuard{&smokeGate};
 
         const auto fileExists = [&fileSystem](const std::filesystem::path& p) -> bool
         {
@@ -1446,6 +1557,10 @@ int Composition::RunGenerator(bool smokeMode) const
             {
                 presenter.Generate();
             }
+            if ((flags & kViewActionCancelGeneration) != 0U)
+            {
+                presenter.CancelGeneration();
+            }
             if ((flags & kViewActionChooseExportFolder) != 0U)
             {
                 auto chosen = fileDialogs.ChooseFolder(UiText("export.outputFolder"));
@@ -1568,6 +1683,7 @@ int Composition::RunGenerator(bool smokeMode) const
 
         auto frameOnce = [&](bool vsync) -> bool
         {
+            presenter.PumpGeneration();
             GeneratorViewState frameView = stateView.Project(presenter);
             if (!syncCatalogUpload(frameView))
             {
@@ -1621,6 +1737,7 @@ int Composition::RunGenerator(bool smokeMode) const
 
         auto savePersistenceOnExit = [&](bool isSmoke) -> bool
         {
+            presenter.ShutdownGeneration();
             GeneratorViewState finalView = stateView.Project(presenter);
             ApplicationSettings settingsToSave = finalView.Settings;
             settingsToSave.Window.ClientWidth = std::clamp(
@@ -1695,11 +1812,13 @@ int Composition::RunGenerator(bool smokeMode) const
                 {
                     if (!applyUiScale(preFrameView.Settings.UiScale))
                     {
+                        presenter.ShutdownGeneration();
                         return 1;
                     }
                 }
                 if (!frameOnce(preFrameView.Settings.Vsync))
                 {
+                    presenter.ShutdownGeneration();
                     return 1;
                 }
             }
@@ -2195,8 +2314,18 @@ int Composition::RunGenerator(bool smokeMode) const
                 presenter.SetGenerationSettings(smallGen);
                 if (!presenter.Generate().HasValue())
                 {
-                    std::cerr << "TheStars Generator error (reviewUnsavedSave): synchronous Generate failed\n";
+                    std::cerr << "TheStars Generator error (reviewUnsavedSave): async Generate submission failed\n";
                     return 1;
+                }
+                const auto reviewGenDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+                while (stateView.Project(presenter).Generation == GenerationState::Running &&
+                       std::chrono::steady_clock::now() < reviewGenDeadline)
+                {
+                    window->PumpMessages();
+                    if (!frameOnce(false))
+                    {
+                        return 1;
+                    }
                 }
                 const GeneratorViewState generatedView = stateView.Project(presenter);
                 const std::shared_ptr<const Catalog> generatedSnapshot = generatedView.ActiveCatalog;
@@ -2340,6 +2469,228 @@ int Composition::RunGenerator(bool smokeMode) const
                 return 1;
             }
 
+            AsyncSmokeMetrics asyncMetrics;
+            bool asyncSmokeOk = true;
+            {
+                const GeneratorViewState preAsyncView = stateView.Project(presenter);
+                const GenerationSettings savedAsyncGenSettings = preAsyncView.Recipe.Settings;
+                const EulerDegrees savedAsyncRotation = preAsyncView.Rotation;
+                const ApplicationSettings savedAsyncAppSettings = preAsyncView.Settings;
+                const std::shared_ptr<const Catalog> priorSkyBeforeAsync = preAsyncView.ActiveCatalog;
+                if (priorSkyBeforeAsync == nullptr || priorSkyBeforeAsync->Size() != 109400U)
+                {
+                    std::cerr << "TheStars Generator error (asyncSmokeSetup): expected real sky active before async checks\n";
+                    return 1;
+                }
+
+                presenter.NewProceduralSky();
+                GenerationSettings blockedSettings = preAsyncView.Recipe.Settings;
+                blockedSettings.Seed = kAsyncSmokeBlockedSeed;
+                blockedSettings.Count = 100000;
+                blockedSettings.HeroCount = 128;
+                presenter.SetGenerationSettings(blockedSettings);
+                if (!presenter.Generate().HasValue() || !smokeGate.WaitEntered(true, std::chrono::seconds(5)))
+                {
+                    std::cerr << "TheStars Generator error (asyncSmokeBlocked): gated job did not enter on worker\n";
+                    return 1;
+                }
+
+                bool blockedStateHeld = true;
+                for (int frameIndex = 0; frameIndex < 12; ++frameIndex)
+                {
+                    window->PumpMessages();
+                    if (!frameOnce(false))
+                    {
+                        return 1;
+                    }
+                    const GeneratorViewState blockedView = stateView.Project(presenter);
+                    ++asyncMetrics.blockedFramesRendered;
+                    if (blockedView.Generation != GenerationState::Running ||
+                        blockedView.ActiveCatalog != priorSkyBeforeAsync ||
+                        !blockedView.CanGenerate || !blockedView.CanCancel ||
+                        blockedView.StatusStringId != "generation.generating")
+                    {
+                        blockedStateHeld = false;
+                    }
+                }
+                asyncMetrics.blockedCatalogPreserved = blockedStateHeld ? 1 : 0;
+
+                GenerationSettings editedWhileBlocked = blockedSettings;
+                editedWhileBlocked.Seed = 720010;
+                presenter.SetGenerationSettings(editedWhileBlocked);
+                const GeneratorViewState editedBlockedView = stateView.Project(presenter);
+                asyncMetrics.editDuringRunKeptRunning =
+                    (editedBlockedView.Generation == GenerationState::Running &&
+                     editedBlockedView.Recipe.Settings.Seed == 720010 &&
+                     editedBlockedView.ActiveCatalog == priorSkyBeforeAsync) ? 1 : 0;
+
+                if (!presenter.CancelGeneration().HasValue())
+                {
+                    asyncSmokeOk = false;
+                }
+                const GeneratorViewState cancelledView = stateView.Project(presenter);
+                asyncMetrics.cancelQuiet =
+                    (!cancelledView.LastError.has_value() &&
+                     cancelledView.StatusStringId == "status.generationCancelled" &&
+                     !cancelledView.CanCancel) ? 1 : 0;
+                asyncMetrics.cancelLeftDraftPending =
+                    (cancelledView.Generation == GenerationState::Pending && cancelledView.GenerationPending) ? 1 : 0;
+
+                smokeGate.ReleaseAll();
+                for (int settle = 0; settle < 6; ++settle)
+                {
+                    window->PumpMessages();
+                    if (!frameOnce(false))
+                    {
+                        return 1;
+                    }
+                }
+                const GeneratorViewState afterLateCancelView = stateView.Project(presenter);
+                asyncMetrics.lateCancelPreservedCatalog =
+                    (afterLateCancelView.ActiveCatalog == priorSkyBeforeAsync &&
+                     afterLateCancelView.StatusStringId == "status.generationCancelled" &&
+                     !afterLateCancelView.LastError.has_value() &&
+                     smokeGate.ActiveWorkCalls.load(std::memory_order_acquire) == 0) ? 1 : 0;
+
+                const int supersededSeedA = kAsyncSmokeSupersededSeed;
+                const int displacedSeedB = 720003;
+                GenerationRecipe recipeA2 = GenerationRecipe{};
+                recipeA2.Settings.Seed = supersededSeedA;
+                recipeA2.Settings.Count = 100000;
+                recipeA2.Settings.HeroCount = 128;
+                GenerationRecipe recipeB = recipeA2;
+                recipeB.Settings.Seed = displacedSeedB;
+                recipeB.Settings.Count = 70000;
+                GenerationRecipe recipeC = recipeA2;
+                recipeC.Settings.Seed = 720004;
+                recipeC.Settings.Count = 100000;
+                recipeC.Settings.HeroCount = 256;
+                const auto directC = ProceduralCatalogGenerator::Generate(recipeC);
+
+                presenter.SetGenerationSettings(recipeA2.Settings);
+                if (!presenter.Generate().HasValue() || !smokeGate.WaitEntered(false, std::chrono::seconds(5)))
+                {
+                    std::cerr << "TheStars Generator error (asyncSmokeSupersede): gated A2 job did not enter on worker\n";
+                    return 1;
+                }
+                presenter.SetGenerationSettings(recipeB.Settings);
+                const bool bEditKeptRunning = stateView.Project(presenter).Generation == GenerationState::Running;
+                const bool bAccepted = presenter.Generate().HasValue();
+                presenter.SetGenerationSettings(recipeC.Settings);
+                const bool cEditKeptRunning = stateView.Project(presenter).Generation == GenerationState::Running;
+                const bool cAccepted = presenter.Generate().HasValue();
+                asyncMetrics.supersededKeptRunningOnEdit =
+                    (bEditKeptRunning && bAccepted && cEditKeptRunning && cAccepted) ? 1 : 0;
+
+                smokeGate.ReleaseAll();
+                int wrongActiveObserved = 0;
+                bool sawNonPriorDuringRun = false;
+                const auto supersedeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (stateView.Project(presenter).Generation == GenerationState::Running &&
+                       std::chrono::steady_clock::now() < supersedeDeadline)
+                {
+                    window->PumpMessages();
+                    if (!frameOnce(false))
+                    {
+                        return 1;
+                    }
+                    ++asyncMetrics.framesWhileNewestRunning;
+                    const std::shared_ptr<const Catalog> activeNow = stateView.Project(presenter).ActiveCatalog;
+                    if (activeNow == nullptr ||
+                        activeNow->Metadata().GenerationSeed == supersededSeedA ||
+                        activeNow->Metadata().GenerationSeed == displacedSeedB)
+                    {
+                        ++wrongActiveObserved;
+                    }
+                    else if (activeNow != priorSkyBeforeAsync)
+                    {
+                        sawNonPriorDuringRun = true;
+                    }
+                }
+                asyncMetrics.displacedAndStalePublishedCount = wrongActiveObserved;
+                (void)sawNonPriorDuringRun;
+
+                const GeneratorViewState afterNewestView = stateView.Project(presenter);
+                asyncMetrics.newestCanonicalParity =
+                    (directC.HasValue() && afterNewestView.ActiveCatalog != nullptr &&
+                     afterNewestView.ActiveCatalog != priorSkyBeforeAsync &&
+                     afterNewestView.ActiveCatalog->Stars() == directC.Value().Stars() &&
+                     afterNewestView.ActiveCatalog->Metadata() == directC.Value().Metadata() &&
+                     afterNewestView.Recipe.Settings.Seed == recipeC.Settings.Seed &&
+                     afterNewestView.ActiveCatalog->Metadata().GenerationSeed == recipeC.Settings.Seed) ? 1 : 0;
+                asyncMetrics.newestGenerationIdleAndCompleteStatus =
+                    (afterNewestView.Generation == GenerationState::Idle &&
+                     !afterNewestView.GenerationPending &&
+                     !afterNewestView.LastError.has_value() &&
+                     afterNewestView.StatusStringId == "status.generationComplete" &&
+                     afterNewestView.GenerationProgress == 1.0 &&
+                     !afterNewestView.CanCancel) ? 1 : 0;
+                asyncMetrics.elapsedMsPositive =
+                    (afterNewestView.LastGenerationElapsedMs > 0.0) ? 1 : 0;
+
+                presenter.SetGenerationSettings(savedAsyncGenSettings);
+                presenter.LoadCatalog(realSkyPath);
+                presenter.SetRotation(savedAsyncRotation);
+                presenter.SetApplicationSettings(savedAsyncAppSettings);
+                presenter.DismissError();
+                if (!frameOnce(false))
+                {
+                    return 1;
+                }
+                const GeneratorViewState restoredAfterAsync = stateView.Project(presenter);
+                asyncMetrics.realSkyRestoredAfterAsync =
+                    (restoredAfterAsync.ActiveCatalog != nullptr &&
+                     restoredAfterAsync.ActiveStarCount == 109400U &&
+                     NormalizedComparePath(restoredAfterAsync.ActiveCatalogPath) == realSkyCompare &&
+                     restoredAfterAsync.Generation == GenerationState::Idle &&
+                     restoredAfterAsync.Rotation == savedAsyncRotation) ? 1 : 0;
+
+                asyncSmokeOk = asyncSmokeOk &&
+                    asyncMetrics.blockedFramesRendered >= 12 &&
+                    asyncMetrics.blockedCatalogPreserved == 1 &&
+                    asyncMetrics.editDuringRunKeptRunning == 1 &&
+                    asyncMetrics.cancelQuiet == 1 &&
+                    asyncMetrics.cancelLeftDraftPending == 1 &&
+                    asyncMetrics.lateCancelPreservedCatalog == 1 &&
+                    asyncMetrics.supersededKeptRunningOnEdit == 1 &&
+                    asyncMetrics.displacedAndStalePublishedCount == 0 &&
+                    asyncMetrics.newestCanonicalParity == 1 &&
+                    asyncMetrics.newestGenerationIdleAndCompleteStatus == 1 &&
+                    asyncMetrics.framesWhileNewestRunning >= 1 &&
+                    asyncMetrics.elapsedMsPositive == 1 &&
+                    asyncMetrics.realSkyRestoredAfterAsync == 1;
+            }
+
+            if (!asyncSmokeOk)
+            {
+                std::cerr << "TheStars Generator error (asyncSmokeChecks): async responsiveness/supersession self-check failed\n";
+                return 1;
+            }
+
+            presenter.ShutdownGeneration();
+            asyncMetrics.shutdownJoinedBeforePersist =
+                (generationQueue.IsShutdown() && generationQueue.ActiveJobId() == 0 &&
+                 smokeGate.ActiveWorkCalls.load(std::memory_order_acquire) == 0) ? 1 : 0;
+            if (asyncMetrics.shutdownJoinedBeforePersist != 1)
+            {
+                std::cerr << "TheStars Generator error (asyncSmokeShutdown): executor not joined before persistence\n";
+                return 1;
+            }
+
+            if (!savePersistenceOnExit(true))
+            {
+                return 1;
+            }
+
+            window->SetInputRouter(nullptr);
+            renderer.reset();
+            window->Shutdown();
+            if (!window->IsShutdownClean())
+            {
+                std::cerr << "TheStars Generator error (smokeShutdown): window/class/D3D11/ImGui teardown not clean\n";
+                return 1;
+            }
+
             {
                 const std::wstring metricsEnv = ReadEnvWide(L"THESTARS_SMOKE_METRICS_PATH");
                 if (!metricsEnv.empty())
@@ -2361,23 +2712,23 @@ int Composition::RunGenerator(bool smokeMode) const
                       << "  \"unsavedOverwrittenAfterConfirm\": " << reviewMetrics.unsavedOverwrittenAfterConfirm << ",\n"
                       << "  \"unsavedCancelPreservedPriorBytes\": " << reviewMetrics.unsavedCancelPreservedPriorBytes << ",\n"
                       << "  \"unsavedNativeDialogCancelClean\": " << reviewMetrics.unsavedNativeDialogCancelClean << ",\n"
-                      << "  \"postChecksStateRestored\": " << reviewMetrics.postChecksStateRestored << "\n"
+                      << "  \"postChecksStateRestored\": " << reviewMetrics.postChecksStateRestored << ",\n"
+                      << "  \"asyncBlockedFramesRendered\": " << asyncMetrics.blockedFramesRendered << ",\n"
+                      << "  \"asyncBlockedCatalogPreserved\": " << asyncMetrics.blockedCatalogPreserved << ",\n"
+                      << "  \"asyncEditDuringRunKeptRunning\": " << asyncMetrics.editDuringRunKeptRunning << ",\n"
+                      << "  \"asyncCancelQuiet\": " << asyncMetrics.cancelQuiet << ",\n"
+                      << "  \"asyncCancelLeftDraftPending\": " << asyncMetrics.cancelLeftDraftPending << ",\n"
+                      << "  \"asyncLateCancelPreservedCatalog\": " << asyncMetrics.lateCancelPreservedCatalog << ",\n"
+                      << "  \"asyncSupersededKeptRunningOnEdit\": " << asyncMetrics.supersededKeptRunningOnEdit << ",\n"
+                      << "  \"asyncDisplacedAndStalePublishedCount\": " << asyncMetrics.displacedAndStalePublishedCount << ",\n"
+                      << "  \"asyncNewestCanonicalParity\": " << asyncMetrics.newestCanonicalParity << ",\n"
+                      << "  \"asyncNewestGenerationIdleAndCompleteStatus\": " << asyncMetrics.newestGenerationIdleAndCompleteStatus << ",\n"
+                      << "  \"asyncFramesWhileNewestRunning\": " << asyncMetrics.framesWhileNewestRunning << ",\n"
+                      << "  \"asyncElapsedMsPositive\": " << asyncMetrics.elapsedMsPositive << ",\n"
+                      << "  \"asyncRealSkyRestoredAfterAsync\": " << asyncMetrics.realSkyRestoredAfterAsync << ",\n"
+                      << "  \"asyncShutdownJoinedBeforePersist\": " << asyncMetrics.shutdownJoinedBeforePersist << "\n"
                       << "}\n";
                 }
-            }
-
-            if (!savePersistenceOnExit(true))
-            {
-                return 1;
-            }
-
-            window->SetInputRouter(nullptr);
-            renderer.reset();
-            window->Shutdown();
-            if (!window->IsShutdownClean())
-            {
-                std::cerr << "TheStars Generator error (smokeShutdown): window/class/D3D11/ImGui teardown not clean\n";
-                return 1;
             }
             smokeVerified = true;
         }

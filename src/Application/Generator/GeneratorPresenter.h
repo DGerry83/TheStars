@@ -6,6 +6,7 @@
 #include "Application/Catalog/CatalogSaver.h"
 #include "Application/Catalog/ICatalogRepository.h"
 #include "Application/Export/ExportCoordinator.h"
+#include "Application/Generation/GenerationJobQueue.h"
 #include "Application/Generation/IRecipeRepository.h"
 #include "Application/Generation/RecipeLoader.h"
 #include "Application/Generation/RecipeSaver.h"
@@ -20,6 +21,8 @@
 #include "TheStars/Core/Error.h"
 #include "TheStars/Core/Result.h"
 
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -30,7 +33,6 @@
 namespace TheStars
 {
 using DeleteCatalogFileFn = std::function<Result<None>(const std::filesystem::path&)>;
-using GenerateCatalogFn = std::function<Result<Catalog>(const GenerationRecipe&)>;
 
 struct GeneratorPresenterDependencies
 {
@@ -42,13 +44,14 @@ struct GeneratorPresenterDependencies
     ExportCoordinator& Exporter;
     IFileDialog& Dialogs;
     DeleteCatalogFileFn DeleteFile{};
-    GenerateCatalogFn GenerateCatalog{};
+    GenerationJobQueue& GenerationQueue;
 };
 
 class GeneratorPresenter final
 {
 public:
     explicit GeneratorPresenter(GeneratorPresenterDependencies dependencies);
+    ~GeneratorPresenter();
 
     GeneratorPresenter(const GeneratorPresenter&) = delete;
     GeneratorPresenter& operator=(const GeneratorPresenter&) = delete;
@@ -76,6 +79,11 @@ public:
     Result<None> SetExportOptions(const ExportDefaults& options);
 
     Result<None> Generate();
+    Result<None> CancelGeneration();
+    // Renderer/UI owner thread only: pumps queue outside ImGui frame and applies listener completions synchronously.
+    void PumpGeneration();
+    // Idempotent: cancels active work, removes queue listener, and joins executor; never call from worker thread.
+    void ShutdownGeneration() noexcept;
 
     Result<None> LoadRecipe(const std::filesystem::path& path);
     Result<None> LoadRecipeFromDialog();
@@ -98,9 +106,13 @@ private:
     friend class GeneratorStateView;
 
     bool EffectiveReadOnly() const noexcept;
+    bool HasUnappliedDraftRelativeToBase() const noexcept;
     void AddNotification(const std::string& stringId, const std::string& text, NotificationSeverity severity);
     void RecordFailure(const Error& error, const std::string& stringId, const std::string& text);
-    Result<None> RunGenerateInternal();
+    void ApplyGenerationCompletion(GenerationJobId jobId, Result<std::shared_ptr<const Catalog>> outcome);
+    void ApplyQuietCancelledState();
+    void InvalidateGenerationForExternalChange();
+    GenerationState RestingGenerationState() const noexcept;
 
     CatalogLoader CatalogLoader_;
     CatalogSaver CatalogSaver_;
@@ -116,7 +128,7 @@ private:
     ExportCoordinator* Exporter_;
     IFileDialog* Dialogs_;
     DeleteCatalogFileFn DeleteFile_;
-    GenerateCatalogFn GenerateFn_;
+    GenerationJobQueue* Queue_;
 
     std::shared_ptr<const Catalog> ActiveCatalog_;
     std::filesystem::path ActiveCatalogPath_;
@@ -140,7 +152,12 @@ private:
     bool UiVisible_ = true;
 
     std::uint64_t GenerationRequestId_ = 0;
+    GenerationJobId ActiveGenerationJobId_ = 0;
+    GenerationRecipe SubmittedRecipe_{};
+    std::chrono::steady_clock::time_point GenerationSubmitTime_{};
+    bool ShutdownGenerationCalled_ = false;
     double GenerationProgress_ = 0.0;
+    // Submission-to-owner-drain latency in milliseconds (not isolated CPU loop time or GPU time).
     double LastGenerationElapsedMs_ = 0.0;
 
     std::uint32_t ExportProgressCurrent_ = 0;

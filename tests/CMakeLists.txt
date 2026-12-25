@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="thestars_c34_shell_") as temp_root:
     if not metrics_path.exists():
         raise SystemExit("review self-check metrics file was not written")
     review_metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
-    expected_zero_fields = ("rotationFrameUploadsAdded", "requestedMismatchBytes")
+    expected_zero_fields = ("rotationFrameUploadsAdded", "requestedMismatchBytes", "asyncDisplacedAndStalePublishedCount")
     expected_one_fields = (
         "tempExportUploads",
         "exportRestoreUploads",
@@ -69,6 +69,17 @@ with tempfile.TemporaryDirectory(prefix="thestars_c34_shell_") as temp_root:
         "unsavedCancelPreservedPriorBytes",
         "unsavedNativeDialogCancelClean",
         "postChecksStateRestored",
+        "asyncBlockedCatalogPreserved",
+        "asyncEditDuringRunKeptRunning",
+        "asyncCancelQuiet",
+        "asyncCancelLeftDraftPending",
+        "asyncLateCancelPreservedCatalog",
+        "asyncSupersededKeptRunningOnEdit",
+        "asyncNewestCanonicalParity",
+        "asyncNewestGenerationIdleAndCompleteStatus",
+        "asyncElapsedMsPositive",
+        "asyncRealSkyRestoredAfterAsync",
+        "asyncShutdownJoinedBeforePersist",
     )
     for field_name in expected_zero_fields:
         if review_metrics.get(field_name) != 0:
@@ -78,6 +89,10 @@ with tempfile.TemporaryDirectory(prefix="thestars_c34_shell_") as temp_root:
             raise SystemExit(f"review metric {field_name}={review_metrics.get(field_name)} expected 1")
     if not (isinstance(review_metrics.get("bakedMismatchBytes"), int) and review_metrics["bakedMismatchBytes"] > 0):
         raise SystemExit(f"review metric bakedMismatchBytes must be > 0: {review_metrics}")
+    if not (isinstance(review_metrics.get("asyncBlockedFramesRendered"), int) and review_metrics["asyncBlockedFramesRendered"] >= 12):
+        raise SystemExit(f"async metric asyncBlockedFramesRendered must be >= 12: {review_metrics}")
+    if not (isinstance(review_metrics.get("asyncFramesWhileNewestRunning"), int) and review_metrics["asyncFramesWhileNewestRunning"] >= 1):
+        raise SystemExit(f"async metric asyncFramesWhileNewestRunning must be >= 1: {review_metrics}")
 
     if not bmp_path.exists():
         raise SystemExit("preview BMP was not written")

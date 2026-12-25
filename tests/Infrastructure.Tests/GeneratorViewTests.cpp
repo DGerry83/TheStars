@@ -331,6 +331,48 @@ int main()
         Check(true, "steady draw allocation measurement recorded");
     }
 
+    {
+        Check(kViewActionCancelGeneration != 0U &&
+                  (kViewActionCancelGeneration & (kViewActionGenerate | kViewActionDismissError | kViewActionLoadCatalogDialog)) == 0U,
+              "kViewActionCancelGeneration is a distinct non-overlapping action bit");
+        ApplyGeneratorStyle(*context, 100, 1.0F);
+        ImGuiGeneratorView runningView(fontsResult.Value(), "C:/bundled/RealSky.bin");
+        runningView.SelectTab(GeneratorViewTab::Starfield);
+        GeneratorViewState state;
+        state.ActiveCatalog = procCatalog;
+        state.ActiveDisplayName = state.ActiveCatalog->Metadata().DisplayName;
+        state.ActiveStarCount = procCatalog->Size();
+        state.Generation = GenerationState::Running;
+        state.GenerationRequestId = 7;
+        state.CanGenerate = true;
+        state.CanCancel = true;
+        state.StatusStringId = "generation.generating";
+        state.Settings.Export.FaceSize = 512U;
+        state.Recipe.Settings.Count = 50000;
+        for (int frame = 0; frame < 4; ++frame)
+        {
+            ImGui::NewFrame();
+            GeneratorViewActions actions;
+            actions.Clear();
+            runningView.Draw(state, stats, actions);
+            ImGui::Render();
+            Check(ImGui::GetDrawData() != nullptr && ImGui::GetDrawData()->TotalVtxCount > 0 &&
+                      actions.Flags == 0U,
+                  "Running state with enabled Generate+Cancel draws state text and emits zero flags without input");
+        }
+        state.Generation = GenerationState::Idle;
+        state.CanCancel = false;
+        state.StatusStringId = "status.generationCancelled";
+        ImGui::NewFrame();
+        GeneratorViewActions actions;
+        actions.Clear();
+        runningView.Draw(state, stats, actions);
+        ImGui::Render();
+        Check(ImGui::GetDrawData() != nullptr && ImGui::GetDrawData()->TotalVtxCount > 0 &&
+                  actions.Flags == 0U && !state.CanCancel,
+              "Idle state after cancel draws status.generationCancelled with Cancel disabled");
+    }
+
     ImGui::SetCurrentContext(context);
     ImGui::DestroyContext(context);
     ImGui::SetCurrentContext(previousContext);

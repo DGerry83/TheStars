@@ -88,6 +88,7 @@ struct GeneratorViewState
     bool RecipeValid = true;
     bool RenderSettingsValid = true;
     bool CanGenerate = false;
+    bool CanCancel = false;
     bool CanExport = false;
 
     std::uint64_t GenerationRequestId = 0;

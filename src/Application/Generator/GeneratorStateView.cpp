@@ -36,7 +36,8 @@ GeneratorViewState GeneratorStateView::Project(const GeneratorPresenter& present
     view.GenerationPending = (presenter.Generation_ == GenerationState::Pending);
     view.RecipeValid = GenerationSettingsValidator::Validate(presenter.Recipe_).IsValid();
     view.RenderSettingsValid = RenderSettingsValidator::Validate(presenter.Render_).IsValid();
-    view.CanGenerate = !view.ReadOnly && view.RecipeValid && view.Generation != GenerationState::Running;
+    view.CanGenerate = !view.ReadOnly && view.RecipeValid;
+    view.CanCancel = (presenter.ActiveGenerationJobId_ != 0);
 
     const bool exportOptionsValid = view.Settings.Export.FaceSize == 256U || view.Settings.Export.FaceSize == 512U
         || view.Settings.Export.FaceSize == 1024U || view.Settings.Export.FaceSize == 2048U
