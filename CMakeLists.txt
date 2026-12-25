@@ -43,6 +43,9 @@ add_library(TheStars::Infrastructure ALIAS TheStarsInfrastructure)
 set_target_properties(TheStarsInfrastructure PROPERTIES EXPORT_NAME Infrastructure)
 target_compile_features(TheStarsInfrastructure PUBLIC cxx_std_20)
 target_link_libraries(TheStarsInfrastructure PUBLIC TheStarsCore TheStarsApplication)
+if(WIN32)
+    target_link_libraries(TheStarsInfrastructure PRIVATE windowscodecs ole32)
+endif()
 target_include_directories(
     TheStarsInfrastructure
     PUBLIC
