@@ -10,6 +10,7 @@
 #include "StellarPopulationModel.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -50,6 +51,20 @@ StarRecord MakeRecord(
     return record;
 }
 
+bool IsCancellationRequested(const std::atomic<bool>* cancelFlag) noexcept
+{
+    return cancelFlag != nullptr && cancelFlag->load(std::memory_order_relaxed);
+}
+
+Result<Catalog> MakeCancelledResult()
+{
+    return Result<Catalog>::Failure(Error{
+        ErrorCode::Cancelled,
+        "Generation cancelled.",
+        std::nullopt,
+        std::string("generation")});
+}
+
 bool MagnitudeThenIdLess(const StarRecord& a, const StarRecord& b) noexcept
 {
     if (a.ApparentMagnitude != b.ApparentMagnitude)
@@ -60,7 +75,9 @@ bool MagnitudeThenIdLess(const StarRecord& a, const StarRecord& b) noexcept
 }
 }
 
-Result<Catalog> ProceduralCatalogGenerator::Generate(const GenerationRecipe& recipe)
+Result<Catalog> ProceduralCatalogGenerator::Generate(
+    const GenerationRecipe& recipe,
+    const std::atomic<bool>* cancelFlag)
 {
     const ValidationReport settingsValidation = GenerationSettingsValidator::Validate(recipe);
     if (settingsValidation.HasErrors())
@@ -86,6 +103,11 @@ Result<Catalog> ProceduralCatalogGenerator::Generate(const GenerationRecipe& rec
             "maxMagnitude"));
     }
 
+    if (IsCancellationRequested(cancelFlag))
+    {
+        return MakeCancelledResult();
+    }
+
     const int targetHeroes = settings.HeroCount;
     std::vector<StarRecord> heroes;
     std::vector<StarRecord> regulars;
@@ -101,6 +123,10 @@ Result<Catalog> ProceduralCatalogGenerator::Generate(const GenerationRecipe& rec
     while (heroes.size() < static_cast<std::size_t>(targetHeroes) && heroAttempts < maxHeroAttempts)
     {
         ++heroAttempts;
+        if ((heroAttempts & 63ULL) == 1ULL && IsCancellationRequested(cancelFlag))
+        {
+            return MakeCancelledResult();
+        }
         const std::uint32_t candidateIndex = drawIndex++;
 
         const Vector3 direction = SphereSampler::Sample(stream);
@@ -130,6 +156,10 @@ Result<Catalog> ProceduralCatalogGenerator::Generate(const GenerationRecipe& rec
     while (regulars.size() < regularTarget && regularAttempts < maxRegularAttempts)
     {
         ++regularAttempts;
+        if ((regularAttempts & 63ULL) == 1ULL && IsCancellationRequested(cancelFlag))
+        {
+            return MakeCancelledResult();
+        }
         const std::uint32_t candidateIndex = drawIndex++;
 
         const Vector3 direction = SphereSampler::Sample(stream);
@@ -175,6 +205,11 @@ Result<Catalog> ProceduralCatalogGenerator::Generate(const GenerationRecipe& rec
         }
 
         regulars.push_back(MakeRecord(direction, props.Value(), StarFlags::None, nextRecordId++));
+    }
+
+    if (IsCancellationRequested(cancelFlag))
+    {
+        return MakeCancelledResult();
     }
 
     std::sort(heroes.begin(), heroes.end(), MagnitudeThenIdLess);
@@ -228,6 +263,11 @@ Result<Catalog> ProceduralCatalogGenerator::Generate(const GenerationRecipe& rec
         std::move(stars),
         static_cast<std::uint32_t>(recipe.AlgorithmVersion));
 
+    if (IsCancellationRequested(cancelFlag))
+    {
+        return MakeCancelledResult();
+    }
+
     const ValidationReport catalogValidation = CatalogValidator::Validate(catalog, "generation");
     if (catalogValidation.HasErrors())
     {
@@ -237,6 +277,11 @@ Result<Catalog> ProceduralCatalogGenerator::Generate(const GenerationRecipe& rec
             first.Message,
             std::nullopt,
             first.Field.value_or("catalog")});
+    }
+
+    if (IsCancellationRequested(cancelFlag))
+    {
+        return MakeCancelledResult();
     }
 
     return Result<Catalog>::Success(std::move(catalog));
