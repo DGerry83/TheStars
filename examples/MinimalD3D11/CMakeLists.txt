@@ -1,0 +1,7 @@
+add_executable(TheStarsMinimalD3D11 main.cpp)
+set_target_properties(TheStarsMinimalD3D11 PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+target_compile_features(TheStarsMinimalD3D11 PRIVATE cxx_std_20)
+target_link_libraries(TheStarsMinimalD3D11 PRIVATE TheStars::Core TheStars::D3D11 TheStars::Infrastructure)
+if(MSVC)
+    target_compile_options(TheStarsMinimalD3D11 PRIVATE /W4 /permissive- /EHsc)
+endif()

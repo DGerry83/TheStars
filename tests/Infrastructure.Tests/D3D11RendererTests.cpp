@@ -4,9 +4,12 @@
 
 #include "Core/Rendering/CoordinateTransform.h"
 #include "Core/Rendering/StarProjection.h"
+#include "Infrastructure/Catalog/StrcCatalogRepository.h"
+#include "Infrastructure/Persistence/WindowsFileSystem.h"
 #include "Infrastructure/Rendering/D3D11/D3D11RenderStateScope.h"
 #include "Infrastructure/Rendering/D3D11/D3D11ResourceFactory.h"
 #include "TheStars/Core/Camera.h"
+#include "TheStars/Core/CatalogValidator.h"
 #include "TheStars/Core/Catalog.h"
 #include "TheStars/Core/RenderSettings.h"
 #include "TheStars/Core/StarRecord.h"
@@ -15,11 +18,13 @@
 #include <wrl/client.h>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -592,6 +597,133 @@ double ComputeExpectedSigmaPx(double arcmin, double fovRadians, double heightPx)
 {
     return arcmin * (3.14159265358979323846 / 10800.0) * heightPx
         / (2.0 * std::tan(fovRadians * 0.5));
+}
+
+void TestRealCatalogsAt1080p(ID3D11Device* device, ID3D11DeviceContext* context)
+{
+    struct Spec
+    {
+        const char* FileName;
+        std::size_t ExpectedStars;
+    };
+    const std::array<Spec, 3> specs{{
+        {"RealSky.bin", 109400},
+        {"hyg_v42_tycho2_250k.bin", 250000},
+        {"hyg_v42_tycho2_400k.bin", 400000},
+    }};
+
+    RenderTargetFixture rtBig;
+    Check(CreateRenderTargetFixture(device, 1920, 1080, rtBig), "1080p real-catalog target fixture created");
+    if (rtBig.Rtv == nullptr) return;
+
+    auto rendererRes = D3D11Renderer::Create(device, context);
+    Check(rendererRes.HasValue() && rendererRes.Value() != nullptr, "renderer for real-catalog tests created");
+    if (!rendererRes.HasValue() || rendererRes.Value() == nullptr) return;
+    std::unique_ptr<D3D11Renderer>& renderer = rendererRes.Value();
+
+    Check(renderer->ResizeTarget(1920, 1080).HasValue(), "ResizeTarget 1920x1080 once for all real catalogs");
+
+    RenderSettings settings = BaseSettings();
+    settings.Exposure = 3.0F;
+    settings.LegacyPixelSigma = 1.0F;
+    settings.Tonemapping = ToneMapping::Off;
+    settings.Output = OutputTransform::Linear;
+    settings.Bloom = BloomMode::Classic;
+    const RenderTarget targetBig{rtBig.Rtv.Get(), 1920, 1080};
+    const float blackBg[4] = {0.0F, 0.0F, 0.0F, 1.0F};
+    const Camera cam{};
+
+    PoisonResources poison;
+    Check(BuildPoisonResources(device, poison), "poison resources for 1080p real-catalog state tests");
+
+    WindowsFileSystem fileSystem;
+    StrcCatalogRepository repository(fileSystem);
+    std::vector<float> pixelsA;
+    std::vector<float> pixelsB;
+    std::uint64_t expectedSeq = 0;
+
+    for (const Spec& spec : specs)
+    {
+        const std::filesystem::path path = std::filesystem::path(THESTARS_SOURCE_DIR) / "assets/catalogs" / spec.FileName;
+        auto loaded = repository.Load(path);
+        Check(loaded.HasValue(), "real catalog loaded via StrcCatalogRepository (never skipped)");
+        if (!loaded.HasValue())
+        {
+            std::cerr << "Load error for " << path.string() << ": " << loaded.Error().Message << '\n';
+            continue;
+        }
+        const Catalog& catalog = loaded.Value();
+
+        std::size_t heroFlags = 0;
+        for (const StarRecord& star : catalog.Stars())
+        {
+            if (star.IsHero()) ++heroFlags;
+        }
+        Check(catalog.Size() == spec.ExpectedStars, "real catalog exact star count matches expected");
+        Check(catalog.Metadata().HeroCount == 492 && heroFlags == 492, "real catalog hero count is 492");
+        Check(catalog.Metadata().Origin == CatalogOrigin::Hyg
+            && catalog.Metadata().Origin != CatalogOrigin::Procedural, "real catalog non-procedural origin");
+        Check(catalog.Metadata().ReadOnly, "real catalog read-only flag set");
+        Check(CatalogValidator::Validate(catalog).IsValid(), "real catalog passes independent C04 validation");
+
+        Check(renderer->SetCatalog(catalog).HasValue(), "SetCatalog real catalog at 1080p succeeds");
+
+        ClearTarget(context, rtBig, blackBg);
+        ApplyPoisonState(context, poison);
+        StateSnapshot beforeState;
+        beforeState.Capture(context);
+
+        const auto t0 = std::chrono::steady_clock::now();
+        auto r1 = renderer->Render(cam, settings, targetBig);
+        const auto t1 = std::chrono::steady_clock::now();
+        const double renderSubmitMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        Check(r1.HasValue(), "Render real catalog at 1080p succeeds");
+
+        expectedSeq += 1;
+        StateSnapshot afterState;
+        afterState.Capture(context);
+        Check(StatesMatch(beforeState, afterState), "real catalog Render restores poisoned caller state");
+
+        const RenderStatistics stats = renderer->GetStatistics();
+        Check(stats.CatalogStarCount == spec.ExpectedStars && stats.VisibleStarCount > 0
+            && stats.VisibleStarCount <= spec.ExpectedStars && stats.CountsValid
+            && stats.FrameSequence == expectedSeq, "real catalog statistics counts and frame sequence valid");
+        Check(!stats.FrameTimeValid && !stats.GpuTotalTimeValid && !stats.HasGpuTimings(),
+            "real catalog render leaves C37 timing validity false");
+
+        Check(ReadTargetPixels(context, rtBig, pixelsA), "real catalog 1080p readback A succeeds");
+        std::uint64_t nonBg = 0;
+        for (std::size_t i = 0; i < pixelsA.size(); i += 4)
+        {
+            if (static_cast<double>(pixelsA[i]) + pixelsA[i + 1] + pixelsA[i + 2] > 1e-4)
+            {
+                ++nonBg;
+            }
+        }
+        Check(nonBg > 0, "real catalog 1080p non-background linear pixels > 0");
+
+        ClearTarget(context, rtBig, blackBg);
+        Check(renderer->Render(cam, settings, targetBig).HasValue(), "second real catalog render succeeds");
+        expectedSeq += 1;
+        Check(ReadTargetPixels(context, rtBig, pixelsB), "real catalog 1080p readback B succeeds");
+        Check(pixelsA == pixelsB && renderer->GetStatistics().FrameSequence == expectedSeq,
+            "real catalog repeated render output bit-identical and sequence advances");
+
+        std::cout.setf(std::ios::fixed);
+        std::cout.precision(3);
+        std::cout << "RealCatalogTest name=" << spec.FileName
+                  << " width=1920 height=1080"
+                  << " stars=" << catalog.Size()
+                  << " heroes=" << catalog.Metadata().HeroCount
+                  << " visibleStars=" << stats.VisibleStarCount
+                  << " nonBackgroundPixels=" << nonBg
+                  << " renderSubmitMs=" << renderSubmitMs
+                  << " frameSequence=" << stats.FrameSequence
+                  << " stateRestored=1 deterministic=1\n";
+    }
+
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    context->Flush();
 }
 }
 
@@ -1290,6 +1422,8 @@ int main()
         context->Flush();
         Check(DeviceRefCount(device.Get()) == beforeScopedRenderer, "renderer teardown releases all internal GPU resources");
     }
+
+    TestRealCatalogsAt1080p(device.Get(), context.Get());
 
     std::cout << "D3D11RendererTests: checks=" << Checks << " failures=" << Failures << '\n';
     if (Failures != 0)

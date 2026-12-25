@@ -92,6 +92,8 @@ if(WIN32)
     if(MSVC)
         target_compile_options(TheStarsGenerate PRIVATE /W4 /permissive- /EHsc)
     endif()
+
+    add_subdirectory(examples/MinimalD3D11)
 endif()
 
 if(BUILD_TESTING AND TARGET TheStarsGenerator)

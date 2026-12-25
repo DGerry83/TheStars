@@ -26,7 +26,8 @@
 | C19 | Done | Public D3D11 contracts, concrete independent target, resource factory, initial renderer lifetime, WARP tests; IMP-C19 | Debug/Release CTest 17/17; 368 resource checks; refcount/rollback stable; install/external consumer passed | G3: PASS; G6: PASS | Public renderer lifecycle established; C20/C21 shader/render implementation next |
 | C20 | Done | Shader build/layout/VS/PS, generated blobs, reflection checks; C19 test-only overflow fix; IMP-C20/NOTE | Debug/Release CTest 17/17; 47/47 reflection checks each; fxc /WX zero warnings; negative builds fail correctly; dependency audit clean | G3: PASS; G6: PASS | Additive PSF shaders ready for C21; tangent-exact angular sizing locked |
 | C21 | Done | Coordinate/projection helpers, D3D11 renderer implementation, state scope, 142-check WARP tests; IMP-C21 | Debug/Release CTest 18/18; 40/40 repeats; exact state restoration; zero hot-path allocations; public external render passed | G3: PASS; G6: PASS | Additive renderer complete for Off/Linear/Classic validation; C22 real catalogs next |
-| C22-C41 | Pending | - | - | - | Continue through C22 renderer validation without user input |
+| C22 | Done | MinimalD3D11 external example, real/expanded 1080p tests, validation BMPs/report; IMP-C22 | Debug/Release CTest 18/18; 194 renderer checks; all 109400/250000/400000 catalogs rendered with 492 heroes and state restoration; external package consumer passed | G3: PASS; G6: PASS; M6: PASS | Real-world renderer validation complete; images retained in build/renderer-validation |
+| C23-C41 | Pending | - | - | - | Resume presentation/export milestones after user direction |
 
 ### Blockers
 
