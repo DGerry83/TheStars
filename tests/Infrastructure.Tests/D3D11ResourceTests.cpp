@@ -219,7 +219,8 @@ int main()
         device.Reset();
         context.Reset();
     }
-    Check(CreateWarpDevice(warpDebug, device, context), "WARP FL11 device/context creation");
+    const bool warpCreated = warpDebug ? true : CreateWarpDevice(false, device, context);
+    Check(warpCreated, "WARP FL11 device/context creation");
     Check(device != nullptr && context != nullptr, "WARP device/context non-null");
     if (device == nullptr || context == nullptr)
     {
@@ -310,7 +311,7 @@ int main()
             Check(cb.Value() == nullptr, "ComPtr Reset releases buffer once");
         }
 
-        std::array<std::uint32_t, 64> initialWords{};
+        std::array<std::uint32_t, 512> initialWords{};
         for (std::size_t i = 0; i < initialWords.size(); ++i)
         {
             initialWords[i] = static_cast<std::uint32_t>(i * 7U);
@@ -409,7 +410,9 @@ int main()
     const D3D11_RASTERIZER_DESC rasterDesc = SolidRasterDesc();
     const D3D11_DEPTH_STENCIL_DESC depthDesc = DepthDesc();
     const D3D11_SAMPLER_DESC samplerDesc = LinearSamplerDesc();
-    std::uint32_t badBytecode[8] = {0xFFFFFFFFU, 0U, 0x12345678U, 0x9ABCDEF0U, 1U, 2U, 3U, 4U};
+    // D3D11/WARP shader loaders may read fixed internal header/token blocks before rejecting
+    // bad DXBC magic; back invalid bytecode with a full heap allocation so reads stay in bounds.
+    const std::vector<std::uint8_t> badBytecode(8192, 0xFFU);
     D3D11_INPUT_ELEMENT_DESC element{};
     element.SemanticName = "POSITION";
     element.Format = DXGI_FORMAT_R32G32B32_FLOAT;
@@ -425,9 +428,9 @@ int main()
     ExpectInvalidStage(D3D11ResourceFactory::CreateRasterizerState(nullptr, rasterDesc, "nd.raster"), "nd.raster", "null device CreateRasterizerState");
     ExpectInvalidStage(D3D11ResourceFactory::CreateDepthStencilState(nullptr, depthDesc, "nd.depth"), "nd.depth", "null device CreateDepthStencilState");
     ExpectInvalidStage(D3D11ResourceFactory::CreateSamplerState(nullptr, samplerDesc, "nd.sampler"), "nd.sampler", "null device CreateSamplerState");
-    ExpectInvalidStage(D3D11ResourceFactory::CreateVertexShader(nullptr, badBytecode, sizeof(badBytecode), "nd.vs"), "nd.vs", "null device CreateVertexShader");
-    ExpectInvalidStage(D3D11ResourceFactory::CreatePixelShader(nullptr, badBytecode, sizeof(badBytecode), "nd.ps"), "nd.ps", "null device CreatePixelShader");
-    ExpectInvalidStage(D3D11ResourceFactory::CreateInputLayout(nullptr, badBytecode, sizeof(badBytecode), &element, 1, "nd.layout"), "nd.layout", "null device CreateInputLayout");
+    ExpectInvalidStage(D3D11ResourceFactory::CreateVertexShader(nullptr, badBytecode.data(), badBytecode.size(), "nd.vs"), "nd.vs", "null device CreateVertexShader");
+    ExpectInvalidStage(D3D11ResourceFactory::CreatePixelShader(nullptr, badBytecode.data(), badBytecode.size(), "nd.ps"), "nd.ps", "null device CreatePixelShader");
+    ExpectInvalidStage(D3D11ResourceFactory::CreateInputLayout(nullptr, badBytecode.data(), badBytecode.size(), &element, 1, "nd.layout"), "nd.layout", "null device CreateInputLayout");
     ExpectInvalidStage(D3D11ResourceFactory::CreateRenderTargetTexture(nullptr, 16, 16, DXGI_FORMAT_R8G8B8A8_UNORM, 0, "nd.bundle"), "nd.bundle", "null device CreateRenderTargetTexture");
 
     D3D11_BUFFER_DESC badBufferDesc = cbDesc;
@@ -456,18 +459,18 @@ int main()
     ExpectInvalidStage(D3D11ResourceFactory::CreateRenderTargetView(device.Get(), nullptr, nullptr, "bad.nullRtvResource"), "bad.nullRtvResource", "null RTV resource");
     ExpectInvalidStage(D3D11ResourceFactory::CreateShaderResourceView(device.Get(), nullptr, nullptr, "bad.nullSrvResource"), "bad.nullSrvResource", "null SRV resource");
     ExpectInvalidStage(D3D11ResourceFactory::CreateUnorderedAccessView(device.Get(), nullptr, nullptr, "bad.nullUavResource"), "bad.nullUavResource", "null UAV resource");
-    ExpectInvalidStage(D3D11ResourceFactory::CreateVertexShader(device.Get(), nullptr, sizeof(badBytecode), "bad.nullVsBytes"), "bad.nullVsBytes", "null VS bytecode");
-    ExpectInvalidStage(D3D11ResourceFactory::CreatePixelShader(device.Get(), badBytecode, 0, "bad.zeroPsBytes"), "bad.zeroPsBytes", "zero PS bytecode size");
-    ExpectInvalidStage(D3D11ResourceFactory::CreateInputLayout(device.Get(), badBytecode, sizeof(badBytecode), nullptr, 1, "bad.nullElements"), "bad.nullElements", "null input elements");
-    ExpectInvalidStage(D3D11ResourceFactory::CreateInputLayout(device.Get(), badBytecode, sizeof(badBytecode), &element, 0, "bad.zeroElements"), "bad.zeroElements", "zero input element count");
+    ExpectInvalidStage(D3D11ResourceFactory::CreateVertexShader(device.Get(), nullptr, badBytecode.size(), "bad.nullVsBytes"), "bad.nullVsBytes", "null VS bytecode");
+    ExpectInvalidStage(D3D11ResourceFactory::CreatePixelShader(device.Get(), badBytecode.data(), 0, "bad.zeroPsBytes"), "bad.zeroPsBytes", "zero PS bytecode size");
+    ExpectInvalidStage(D3D11ResourceFactory::CreateInputLayout(device.Get(), badBytecode.data(), badBytecode.size(), nullptr, 1, "bad.nullElements"), "bad.nullElements", "null input elements");
+    ExpectInvalidStage(D3D11ResourceFactory::CreateInputLayout(device.Get(), badBytecode.data(), badBytecode.size(), &element, 0, "bad.zeroElements"), "bad.zeroElements", "zero input element count");
     ExpectInvalidStage(D3D11ResourceFactory::CreateRenderTargetTexture(device.Get(), 0, 16, DXGI_FORMAT_R8G8B8A8_UNORM, 0, "bad.zeroBundleWidth"), "bad.zeroBundleWidth", "zero width composite RT bundle");
 
     {
-        auto badVs = D3D11ResourceFactory::CreateVertexShader(device.Get(), badBytecode, sizeof(badBytecode), "fail.vsBytecode");
+        auto badVs = D3D11ResourceFactory::CreateVertexShader(device.Get(), badBytecode.data(), badBytecode.size(), "fail.vsBytecode");
         ExpectCreationFailureStage(badVs, "fail.vsBytecode", "real D3D11 invalid VS bytecode failure");
-        auto badPs = D3D11ResourceFactory::CreatePixelShader(device.Get(), badBytecode, sizeof(badBytecode), "fail.psBytecode");
+        auto badPs = D3D11ResourceFactory::CreatePixelShader(device.Get(), badBytecode.data(), badBytecode.size(), "fail.psBytecode");
         ExpectCreationFailureStage(badPs, "fail.psBytecode", "real D3D11 invalid PS bytecode failure");
-        auto badLayout = D3D11ResourceFactory::CreateInputLayout(device.Get(), badBytecode, sizeof(badBytecode), &element, 1, "fail.inputLayout");
+        auto badLayout = D3D11ResourceFactory::CreateInputLayout(device.Get(), badBytecode.data(), badBytecode.size(), &element, 1, "fail.inputLayout");
         ExpectCreationFailureStage(badLayout, "fail.inputLayout", "real D3D11 invalid input layout bytecode failure");
 
         auto tex = D3D11ResourceFactory::CreateTexture2D(device.Get(), texDesc, nullptr, "partial.texture");
@@ -516,7 +519,7 @@ int main()
             Check(bundle.HasValue() && sb.HasValue() && blend.HasValue() && renderer.HasValue(), "loop iteration resources created");
 
             auto failedTypeless = D3D11ResourceFactory::CreateRenderTargetTexture(device.Get(), 16, 16, DXGI_FORMAT_R32_TYPELESS, 0, "loop.rollbackTypeless");
-            auto failedVs = D3D11ResourceFactory::CreateVertexShader(device.Get(), badBytecode, sizeof(badBytecode), "loop.failVs");
+            auto failedVs = D3D11ResourceFactory::CreateVertexShader(device.Get(), badBytecode.data(), badBytecode.size(), "loop.failVs");
             Check(failedTypeless.HasError() && failedVs.HasError(), "loop forced failures return errors");
             Check(failedTypeless.HasError() && failedTypeless.Error().Field.has_value()
                 && *failedTypeless.Error().Field == "loop.rollbackTypeless.rtv",

@@ -73,6 +73,9 @@ if(WIN32)
         target_compile_options(TheStarsD3D11 PRIVATE /W4 /permissive- /EHsc)
     endif()
 
+    include(cmake/shaders.cmake)
+    thestars_add_star_splat_shaders(TheStarsD3D11)
+
     add_executable(TheStarsGenerator
         src/main.cpp
         src/Composition.cpp

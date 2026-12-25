@@ -46,3 +46,5 @@ CTEST="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonE
 
 - `gh` is available at `C:\Program Files\GitHub CLI\gh.exe`.
 - The source Cinematic Shaders shader batch file searches older SDK paths and can miss the installed `D:` SDK even though `fxc.exe` is on `PATH`; new tooling should use compiler discovery rather than copy that fixed list.
+- Windows SDK root is `D:\Windows Kits\10` (SDK `10.0.26100.0` headers/libs under `D:\Windows Kits\10\Include` and `...\Lib`), not `C:\Program Files (x86)\Windows Kits\...`.
+- `fxc.exe` (`10.0.26100.0`) supports `/WX` (warnings as errors) but rejects `/W0`-`/W4` and `/Wall` with `Unknown or invalid option`. In Git Bash, `/...` compiler flags are MSYS path-converted to `C:/Program Files/Git/...` — use `-` flags (`-WX`, `-T`, `-E`) or `MSYS2_ARG_CONV_EXCL='*'` in manual Bash runs.
