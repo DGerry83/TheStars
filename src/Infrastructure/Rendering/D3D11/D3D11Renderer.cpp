@@ -1,5 +1,6 @@
 #include "TheStars/D3D11/D3D11Renderer.h"
 
+#include "ClassicShaders.h"
 #include "D3D11RenderStateScope.h"
 #include "D3D11ResourceFactory.h"
 #include "StarSplatShaders.h"
@@ -84,6 +85,31 @@ static_assert(offsetof(StarSplatConstantsData, AngularSigmaArcmin) == 72);
 static_assert(offsetof(StarSplatConstantsData, LegacyPixelSigma) == 76);
 static_assert(offsetof(StarSplatConstantsData, RotationX) == 80);
 static_assert(offsetof(StarSplatConstantsData, CatalogCount) == 92);
+
+struct alignas(16) ClassicCompositeConstantsData
+{
+    float ScreenSize[2];
+    float InvScreenSize[2];
+    float BloomThreshold;
+    float BloomIntensity;
+    float ExtinctionPreview;
+    float DimmingPreview;
+    std::int32_t EnableTonemapping;
+    std::int32_t OutputSrgb;
+    float ReservedPad[2];
+};
+
+static_assert(sizeof(ClassicCompositeConstantsData) == 48, "ClassicCompositeConstants must be 48 bytes");
+static_assert(alignof(ClassicCompositeConstantsData) == 16, "ClassicCompositeConstants must be 16-byte aligned");
+static_assert(offsetof(ClassicCompositeConstantsData, ScreenSize) == 0);
+static_assert(offsetof(ClassicCompositeConstantsData, InvScreenSize) == 8);
+static_assert(offsetof(ClassicCompositeConstantsData, BloomThreshold) == 16);
+static_assert(offsetof(ClassicCompositeConstantsData, BloomIntensity) == 20);
+static_assert(offsetof(ClassicCompositeConstantsData, ExtinctionPreview) == 24);
+static_assert(offsetof(ClassicCompositeConstantsData, DimmingPreview) == 28);
+static_assert(offsetof(ClassicCompositeConstantsData, EnableTonemapping) == 32);
+static_assert(offsetof(ClassicCompositeConstantsData, OutputSrgb) == 36);
+static_assert(offsetof(ClassicCompositeConstantsData, ReservedPad) == 40);
 
 Error MakeInvalidInputError(const char* field, const char* message)
 {
@@ -210,6 +236,13 @@ struct D3D11Renderer::Impl
     ComPtr<ID3D11Buffer> StarSplatCB;
     ComPtr<ID3D11VertexShader> StarSplatVS;
     ComPtr<ID3D11PixelShader> StarSplatPS;
+    ComPtr<ID3D11BlendState> CompositeBlend;
+    ComPtr<ID3D11Buffer> CompositeCB;
+    ComPtr<ID3D11VertexShader> FullscreenVS;
+    ComPtr<ID3D11PixelShader> ClassicCompositePS;
+    RenderTargetTextureResources HdrTarget;
+    std::uint32_t AllocatedHdrWidth = 0;
+    std::uint32_t AllocatedHdrHeight = 0;
     ComPtr<ID3D11Buffer> CatalogBuffer;
     ComPtr<ID3D11ShaderResourceView> CatalogSrv;
     Catalog StoredCatalog;
@@ -376,6 +409,55 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::Create(
         }
         impl->StarSplatPS = std::move(psResult).Value();
 
+        D3D11_BLEND_DESC compositeBlendDesc{};
+        compositeBlendDesc.AlphaToCoverageEnable = FALSE;
+        compositeBlendDesc.IndependentBlendEnable = FALSE;
+        compositeBlendDesc.RenderTarget[0].BlendEnable = TRUE;
+        compositeBlendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+        compositeBlendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+        compositeBlendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+        compositeBlendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+        compositeBlendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+        compositeBlendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        compositeBlendDesc.RenderTarget[0].RenderTargetWriteMask =
+            D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+        auto compositeBlendResult = D3D11ResourceFactory::CreateBlendState(
+            device, compositeBlendDesc, "renderer.compositeBlend");
+        if (compositeBlendResult.HasError())
+        {
+            return Result<std::unique_ptr<D3D11Renderer>>::Failure(compositeBlendResult.Error());
+        }
+        impl->CompositeBlend = std::move(compositeBlendResult).Value();
+
+        D3D11_BUFFER_DESC compositeCbDesc{};
+        compositeCbDesc.ByteWidth = sizeof(ClassicCompositeConstantsData);
+        compositeCbDesc.Usage = D3D11_USAGE_DYNAMIC;
+        compositeCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        compositeCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        auto compositeCbResult = D3D11ResourceFactory::CreateBuffer(
+            device, compositeCbDesc, nullptr, "renderer.classicCompositeCB");
+        if (compositeCbResult.HasError())
+        {
+            return Result<std::unique_ptr<D3D11Renderer>>::Failure(compositeCbResult.Error());
+        }
+        impl->CompositeCB = std::move(compositeCbResult).Value();
+
+        auto fsVsResult = D3D11ResourceFactory::CreateVertexShader(
+            device, kFullscreenVertexShader, kFullscreenVertexShaderSize, "renderer.fullscreenVS");
+        if (fsVsResult.HasError())
+        {
+            return Result<std::unique_ptr<D3D11Renderer>>::Failure(fsVsResult.Error());
+        }
+        impl->FullscreenVS = std::move(fsVsResult).Value();
+
+        auto ccPsResult = D3D11ResourceFactory::CreatePixelShader(
+            device, kClassicCompositePixelShader, kClassicCompositePixelShaderSize, "renderer.classicCompositePS");
+        if (ccPsResult.HasError())
+        {
+            return Result<std::unique_ptr<D3D11Renderer>>::Failure(ccPsResult.Error());
+        }
+        impl->ClassicCompositePS = std::move(ccPsResult).Value();
+
         return Result<std::unique_ptr<D3D11Renderer>>::Success(
             std::unique_ptr<D3D11Renderer>(new D3D11Renderer(std::move(impl))));
     }
@@ -479,6 +561,27 @@ Result<None> D3D11Renderer::ResizeTarget(std::uint32_t width, std::uint32_t heig
     {
         return Result<None>::Failure(MakeInvalidInputError("height", "ResizeTarget height must be nonzero"));
     }
+    if (Impl_->HdrTarget.Texture != nullptr
+        && Impl_->AllocatedHdrWidth == width && Impl_->AllocatedHdrHeight == height)
+    {
+        Impl_->TargetWidth = width;
+        Impl_->TargetHeight = height;
+        Impl_->HasTargetGeometry = true;
+        Impl_->VisibleCountDirty = true;
+        return Result<None>::Success();
+    }
+
+    auto hdrResult = D3D11ResourceFactory::CreateRenderTargetTexture(
+        Impl_->Device, width, height, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.hdrTarget");
+    if (hdrResult.HasError())
+    {
+        return Result<None>::Failure(hdrResult.Error());
+    }
+
+    RenderTargetTextureResources newHdr = std::move(hdrResult).Value();
+    Impl_->HdrTarget = std::move(newHdr);
+    Impl_->AllocatedHdrWidth = width;
+    Impl_->AllocatedHdrHeight = height;
     Impl_->TargetWidth = width;
     Impl_->TargetHeight = height;
     Impl_->HasTargetGeometry = true;
@@ -498,7 +601,8 @@ Result<None> D3D11Renderer::Render(
         return Result<None>::Failure(
             MakeInvalidInputError("target.Rtv", "Render target RTV must be non-null"));
     }
-    if (!target.IsValid() || !Impl_->HasTargetGeometry
+    if (!target.IsValid() || !Impl_->HasTargetGeometry || Impl_->HdrTarget.Rtv == nullptr
+        || Impl_->HdrTarget.Srv == nullptr
         || target.Width != Impl_->TargetWidth || target.Height != Impl_->TargetHeight)
     {
         return Result<None>::Failure(
@@ -525,20 +629,10 @@ Result<None> D3D11Renderer::Render(
         return Result<None>::Failure(settingsValidation.Error());
     }
 
-    if (settings.Tonemapping != ToneMapping::Off)
-    {
-        return Result<None>::Failure(MakeInvalidInputError(
-            "render.toneMapping", "C21 requires ToneMapping::Off (presentation passes arrive in C23)"));
-    }
-    if (settings.Output != OutputTransform::Linear)
-    {
-        return Result<None>::Failure(MakeInvalidInputError(
-            "render.outputTransform", "C21 requires OutputTransform::Linear (output transform arrives in C23)"));
-    }
     if (settings.Bloom == BloomMode::SoftHdr)
     {
         return Result<None>::Failure(MakeInvalidInputError(
-            "render.bloomMode", "C21 rejects SoftHdr bloom settings (bloom passes arrive in C23)"));
+            "render.bloomMode", "BloomMode::SoftHdr is not supported until C24"));
     }
 
     StarSplatConstantsData constants{};
@@ -564,6 +658,20 @@ Result<None> D3D11Renderer::Render(
     constants.RotationZ = Impl_->CatalogRotation.Z;
     constants.CatalogCount = Impl_->CatalogCount;
 
+    ClassicCompositeConstantsData compConstants{};
+    const float targetW = static_cast<float>(target.Width);
+    const float targetH = static_cast<float>(target.Height);
+    compConstants.ScreenSize[0] = targetW;
+    compConstants.ScreenSize[1] = targetH;
+    compConstants.InvScreenSize[0] = 1.0F / targetW;
+    compConstants.InvScreenSize[1] = 1.0F / targetH;
+    compConstants.BloomThreshold = settings.BloomThreshold;
+    compConstants.BloomIntensity = settings.BloomIntensity;
+    compConstants.ExtinctionPreview = settings.ExtinctionPreview;
+    compConstants.DimmingPreview = settings.DimmingPreview;
+    compConstants.EnableTonemapping = static_cast<std::int32_t>(settings.Tonemapping);
+    compConstants.OutputSrgb = static_cast<std::int32_t>(settings.Output);
+
     D3D11_MAPPED_SUBRESOURCE mapped{};
     const HRESULT mapHr = Impl_->Context->Map(
         Impl_->StarSplatCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
@@ -577,37 +685,67 @@ Result<None> D3D11Renderer::Render(
     std::memcpy(mapped.pData, &constants, sizeof(constants));
     Impl_->Context->Unmap(Impl_->StarSplatCB.Get(), 0);
 
-    const D3D11_VIEWPORT viewport{
-        0.0F, 0.0F,
-        static_cast<float>(target.Width), static_cast<float>(target.Height),
-        0.0F, 1.0F};
-    Impl_->Context->RSSetViewports(1, &viewport);
+    D3D11_MAPPED_SUBRESOURCE compMapped{};
+    const HRESULT compMapHr = Impl_->Context->Map(
+        Impl_->CompositeCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &compMapped);
+    if (FAILED(compMapHr) || compMapped.pData == nullptr)
+    {
+        return Result<None>::Failure(MakeHResultError(
+            FAILED(compMapHr) ? compMapHr : E_FAIL,
+            "constantBuffer",
+            "D3D11Renderer::Render failed to map classic composite constant buffer"));
+    }
+    std::memcpy(compMapped.pData, &compConstants, sizeof(compConstants));
+    Impl_->Context->Unmap(Impl_->CompositeCB.Get(), 0);
 
-    ID3D11RenderTargetView* rtv = target.Rtv;
-    Impl_->Context->OMSetRenderTargets(1, &rtv, nullptr);
+    const D3D11_VIEWPORT viewport{0.0F, 0.0F, targetW, targetH, 0.0F, 1.0F};
     const float blendFactor[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+    const float hdrClearColor[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+
+    // Pass 1: clear internal linear HDR target (never caller RTV) and splat stars additively.
+    Impl_->Context->ClearRenderTargetView(Impl_->HdrTarget.Rtv.Get(), hdrClearColor);
+    Impl_->Context->RSSetViewports(1, &viewport);
+    ID3D11RenderTargetView* hdrRtv = Impl_->HdrTarget.Rtv.Get();
+    Impl_->Context->OMSetRenderTargets(1, &hdrRtv, nullptr);
     Impl_->Context->OMSetBlendState(Impl_->AdditiveBlend.Get(), blendFactor, 0xFFFFFFFFU);
     Impl_->Context->OMSetDepthStencilState(Impl_->DepthStencil.Get(), 0);
     Impl_->Context->RSSetState(Impl_->Rasterizer.Get());
-
     Impl_->Context->IASetInputLayout(nullptr);
     Impl_->Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     Impl_->Context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
-
     Impl_->Context->VSSetShader(Impl_->StarSplatVS.Get(), nullptr, 0);
     Impl_->Context->PSSetShader(Impl_->StarSplatPS.Get(), nullptr, 0);
-    ID3D11Buffer* cb = Impl_->StarSplatCB.Get();
-    Impl_->Context->VSSetConstantBuffers(0, 1, &cb);
-    ID3D11ShaderResourceView* srv = Impl_->CatalogSrv.Get();
-    Impl_->Context->VSSetShaderResources(0, 1, &srv);
-
+    ID3D11Buffer* starCb = Impl_->StarSplatCB.Get();
+    Impl_->Context->VSSetConstantBuffers(0, 1, &starCb);
+    ID3D11ShaderResourceView* catalogSrv = Impl_->CatalogSrv.Get();
+    Impl_->Context->VSSetShaderResources(0, 1, &catalogSrv);
     Impl_->Context->DrawInstanced(6, Impl_->CatalogCount, 0, 0);
+
+    // Pass 2: classic composite from HDR SRV onto caller RTV with additive RGB and alpha write off.
+    ID3D11RenderTargetView* callerRtv = target.Rtv;
+    Impl_->Context->OMSetRenderTargets(1, &callerRtv, nullptr);
+    ID3D11ShaderResourceView* hdrSrv = Impl_->HdrTarget.Srv.Get();
+    Impl_->Context->PSSetShaderResources(0, 1, &hdrSrv);
+    ID3D11Buffer* compCb = Impl_->CompositeCB.Get();
+    Impl_->Context->PSSetConstantBuffers(0, 1, &compCb);
+    ID3D11SamplerState* linearSampler = Impl_->LinearSampler.Get();
+    Impl_->Context->PSSetSamplers(0, 1, &linearSampler);
+    Impl_->Context->OMSetBlendState(Impl_->CompositeBlend.Get(), blendFactor, 0xFFFFFFFFU);
+    Impl_->Context->OMSetDepthStencilState(Impl_->DepthStencil.Get(), 0);
+    Impl_->Context->RSSetState(Impl_->Rasterizer.Get());
+    Impl_->Context->IASetInputLayout(nullptr);
+    Impl_->Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11Buffer* nullVsCb = nullptr;
+    Impl_->Context->VSSetConstantBuffers(0, 1, &nullVsCb);
+    Impl_->Context->VSSetShader(Impl_->FullscreenVS.Get(), nullptr, 0);
+    Impl_->Context->PSSetShader(Impl_->ClassicCompositePS.Get(), nullptr, 0);
+    Impl_->Context->Draw(3, 0);
 
     const HRESULT removedHr = Impl_->Device->GetDeviceRemovedReason();
     if (FAILED(removedHr))
     {
         return Result<None>::Failure(MakeHResultError(
-            removedHr, "device", "D3D11 device removed during star splat draw", true));
+            removedHr, "device", "D3D11 device removed during star render passes", true));
     }
 
     if (Impl_->VisibleCountDirty

@@ -75,6 +75,7 @@ if(WIN32)
 
     include(cmake/shaders.cmake)
     thestars_add_star_splat_shaders(TheStarsD3D11)
+    thestars_add_classic_shaders(TheStarsD3D11)
 
     add_executable(TheStarsGenerator
         src/main.cpp

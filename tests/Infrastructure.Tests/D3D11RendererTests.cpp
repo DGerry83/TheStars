@@ -160,6 +160,7 @@ RenderSettings BaseSettings()
     s.Tonemapping = ToneMapping::Off;
     s.Output = OutputTransform::Linear;
     s.Bloom = BloomMode::Classic;
+    s.BloomIntensity = 0.0F;
     return s;
 }
 
@@ -333,6 +334,8 @@ struct StateSnapshot
     ComPtr<ID3D11VertexShader> Vs;
     ComPtr<ID3D11PixelShader> Ps;
     ComPtr<ID3D11Buffer> VsCb0;
+    ComPtr<ID3D11Buffer> PsCb0;
+    ComPtr<ID3D11SamplerState> PsSampler0;
     std::array<ComPtr<ID3D11ShaderResourceView>, 16> VsSrvs;
     std::array<ComPtr<ID3D11ShaderResourceView>, 16> PsSrvs;
     ComPtr<ID3D11InputLayout> Layout;
@@ -366,6 +369,10 @@ struct StateSnapshot
         context->PSGetShader(Ps.GetAddressOf(), nullptr, &classCount);
         VsCb0.Reset();
         context->VSGetConstantBuffers(0, 1, VsCb0.ReleaseAndGetAddressOf());
+        PsCb0.Reset();
+        context->PSGetConstantBuffers(0, 1, PsCb0.ReleaseAndGetAddressOf());
+        PsSampler0.Reset();
+        context->PSGetSamplers(0, 1, PsSampler0.ReleaseAndGetAddressOf());
         ID3D11ShaderResourceView* vsSrvs[16] = {};
         ID3D11ShaderResourceView* psSrvs[16] = {};
         context->VSGetShaderResources(0, 16, vsSrvs);
@@ -407,6 +414,7 @@ bool StatesMatch(const StateSnapshot& a, const StateSnapshot& b)
         }
     }
     if (a.Vs.Get() != b.Vs.Get() || a.Ps.Get() != b.Ps.Get() || a.VsCb0.Get() != b.VsCb0.Get()) return false;
+    if (a.PsCb0.Get() != b.PsCb0.Get() || a.PsSampler0.Get() != b.PsSampler0.Get()) return false;
     for (std::size_t i = 0; i < 16; ++i)
     {
         if (a.VsSrvs[i].Get() != b.VsSrvs[i].Get()) return false;
@@ -430,6 +438,8 @@ struct PoisonResources
     ComPtr<ID3D11Buffer> Vb;
     ComPtr<ID3D11Buffer> Ib;
     ComPtr<ID3D11Buffer> Cb;
+    ComPtr<ID3D11Buffer> PsCb;
+    ComPtr<ID3D11SamplerState> Sampler;
     ComPtr<ID3D11Texture2D> SrvTex1;
     ComPtr<ID3D11Texture2D> SrvTex2;
     ComPtr<ID3D11ShaderResourceView> Srv1;
@@ -513,6 +523,20 @@ bool BuildPoisonResources(ID3D11Device* device, PoisonResources& p)
     if (!cb.HasValue()) return false;
     p.Cb = std::move(cb).Value();
 
+    auto psCb = D3D11ResourceFactory::CreateBuffer(device, cbDesc, nullptr, "poison.psCb");
+    if (!psCb.HasValue()) return false;
+    p.PsCb = std::move(psCb).Value();
+
+    D3D11_SAMPLER_DESC samplerDesc{};
+    samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR;
+    samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_MIRROR;
+    samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_MIRROR;
+    samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    auto sampler = D3D11ResourceFactory::CreateSamplerState(device, samplerDesc, "poison.psSampler");
+    if (!sampler.HasValue()) return false;
+    p.Sampler = std::move(sampler).Value();
+
     D3D11_TEXTURE2D_DESC srvTexDesc{};
     srvTexDesc.Width = 16;
     srvTexDesc.Height = 16;
@@ -556,6 +580,10 @@ void ApplyPoisonState(ID3D11DeviceContext* context, const PoisonResources& p)
     context->PSSetShader(nullptr, nullptr, 0);
     ID3D11Buffer* cb = p.Cb.Get();
     context->VSSetConstantBuffers(0, 1, &cb);
+    ID3D11Buffer* psCb = p.PsCb.Get();
+    context->PSSetConstantBuffers(0, 1, &psCb);
+    ID3D11SamplerState* psSampler = p.Sampler.Get();
+    context->PSSetSamplers(0, 1, &psSampler);
 
     ID3D11ShaderResourceView* srvs[16] = {};
     for (int i = 0; i < 16; ++i) srvs[i] = (i % 2 == 0) ? p.Srv1.Get() : p.Srv2.Get();
@@ -597,6 +625,320 @@ double ComputeExpectedSigmaPx(double arcmin, double fovRadians, double heightPx)
 {
     return arcmin * (3.14159265358979323846 / 10800.0) * heightPx
         / (2.0 * std::tan(fovRadians * 0.5));
+}
+
+double AcesCpuFormula(double x)
+{
+    x = x > 0.0 ? x : 0.0;
+    return (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+}
+
+double SrgbCpuFormula(double x)
+{
+    x = x > 0.0 ? x : 0.0;
+    return (x <= 0.0031308) ? (12.92 * x) : (1.055 * std::pow(x, 1.0 / 2.4) - 0.055);
+}
+
+double ApplyMatrixCpuFormula(double x, ToneMapping tm, OutputTransform output)
+{
+    double v = (tm == ToneMapping::ACES) ? AcesCpuFormula(x) : x;
+    return (output == OutputTransform::Srgb) ? SrgbCpuFormula(v) : v;
+}
+
+void TestClassicPresentationAndBloom(ID3D11Device* device, ID3D11DeviceContext* context)
+{
+    RenderTargetFixture rt;
+    Check(CreateRenderTargetFixture(device, 128, 128, rt), "C23 128x128 fixture created");
+    if (rt.Rtv == nullptr) return;
+
+    auto rendererRes = D3D11Renderer::Create(device, context);
+    Check(rendererRes.HasValue() && rendererRes.Value() != nullptr, "C23 renderer created");
+    if (!rendererRes.HasValue() || rendererRes.Value() == nullptr) return;
+    std::unique_ptr<D3D11Renderer>& renderer = rendererRes.Value();
+    Check(renderer->ResizeTarget(128, 128).HasValue(), "C23 ResizeTarget 128 initial");
+
+    const Camera cam{};
+    const float zeroBg[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+    const float nonZeroBg[4] = {0.03F, 0.02F, 0.04F, 0.37F};
+    const RenderTarget target{rt.Rtv.Get(), 128, 128};
+
+    // Full 2x2 matrix with bright star and bloom intensity 0 to isolate tonemapping/output stages.
+    RenderSettings baseS = BaseSettings();
+    baseS.SizeMode = StarSizeMode::Legacy;
+    baseS.LegacyPixelSigma = 2.0F;
+    baseS.Exposure = 0.0F;
+    baseS.BloomIntensity = 0.0F;
+    baseS.Bloom = BloomMode::Classic;
+    baseS.Tonemapping = ToneMapping::Off;
+    baseS.Output = OutputTransform::Linear;
+
+    const Catalog brightStar = MakeCatalog({MakeStar(200, Vector3{0.0F, 0.0F, 1.0F}, -2.0F, Color3{0.5F, 0.8F, 1.0F})});
+    Check(renderer->SetCatalog(brightStar).HasValue(), "C23 set bright matrix star");
+
+    std::vector<float> baseStarOnlyPixels;
+    std::vector<float> outPixels;
+    ClearTarget(context, rt, zeroBg);
+    Check(renderer->Render(cam, baseS, target).HasValue(), "matrix baseline star-only Off/Linear render succeeds");
+    ReadTargetPixels(context, rt, baseStarOnlyPixels);
+
+    const std::pair<ToneMapping, OutputTransform> combos[4] = {
+        {ToneMapping::Off, OutputTransform::Linear},
+        {ToneMapping::ACES, OutputTransform::Linear},
+        {ToneMapping::Off, OutputTransform::Srgb},
+        {ToneMapping::ACES, OutputTransform::Srgb}};
+
+    float matrixMaxErr[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+    for (int idx = 0; idx < 4; ++idx)
+    {
+        RenderSettings s = baseS;
+        s.Tonemapping = combos[idx].first;
+        s.Output = combos[idx].second;
+        ClearTarget(context, rt, nonZeroBg);
+        Check(renderer->Render(cam, s, target).HasValue(), "matrix cell Render succeeds");
+        ReadTargetPixels(context, rt, outPixels);
+
+        double maxErr = 0.0;
+        bool alphaExact = true;
+        bool farBgExact = true;
+        for (std::size_t i = 0; i < outPixels.size(); i += 4)
+        {
+            alphaExact = alphaExact && (outPixels[i + 3] == 0.37F);
+            for (std::size_t ch = 0; ch < 3; ++ch)
+            {
+                const double expected = static_cast<double>(nonZeroBg[ch])
+                    + ApplyMatrixCpuFormula(baseStarOnlyPixels[i + ch], s.Tonemapping, s.Output);
+                const double err = std::fabs(static_cast<double>(outPixels[i + ch]) - expected);
+                if (err > maxErr) maxErr = err;
+            }
+        }
+        farBgExact = (outPixels[0] == nonZeroBg[0] && outPixels[1] == nonZeroBg[1] && outPixels[2] == nonZeroBg[2]);
+        Check(alphaExact, "composite preserves caller alpha bit-exact across matrix cell");
+        Check(farBgExact, "composite leaves unrelated caller background RGB unchanged bit-exact");
+        matrixMaxErr[idx] = static_cast<float>(maxErr);
+        Check(maxErr < 0.002, "matrix output pixels match independent CPU ACES/sRGB formulas within 0.002");
+    }
+    std::cout << "C23MatrixMaxErr OffLinear=" << matrixMaxErr[0] << " AcesLinear=" << matrixMaxErr[1]
+              << " OffSrgb=" << matrixMaxErr[2] << " AcesSrgb=" << matrixMaxErr[3] << '\n';
+
+    // Dark-value brightening in Srgb relative to Linear verifies no double gamma / independent sRGB.
+    RenderSettings srgbS = baseS;
+    srgbS.Output = OutputTransform::Srgb;
+    ClearTarget(context, rt, zeroBg);
+    renderer->Render(cam, srgbS, target);
+    ReadTargetPixels(context, rt, outPixels);
+    bool srgbDarkBrightened = false;
+    for (std::size_t i = 0; i < baseStarOnlyPixels.size(); i += 4)
+    {
+        const float b = baseStarOnlyPixels[i];
+        if (b > 0.001F && b < 0.05F && outPixels[i] > b)
+        {
+            srgbDarkBrightened = true;
+            break;
+        }
+    }
+    Check(srgbDarkBrightened, "sRGB output brightens dark linear values relative to Linear output");
+
+    // Exposure applied once: +1 EV ratio ~2.0 (not 4.0).
+    RenderSettings exp1 = baseS;
+    exp1.Exposure = 1.0F;
+    ClearTarget(context, rt, zeroBg);
+    renderer->Render(cam, exp1, target);
+    std::vector<float> expPixels;
+    ReadTargetPixels(context, rt, expPixels);
+    std::vector<float> baseZeroBgPixels(baseStarOnlyPixels.size());
+    ClearTarget(context, rt, zeroBg);
+    renderer->Render(cam, baseS, target);
+    ReadTargetPixels(context, rt, baseZeroBgPixels);
+    const Moments mExp0 = ComputeMoments(baseZeroBgPixels, 128, 128, zeroBg, true);
+    const Moments mExp1 = ComputeMoments(expPixels, 128, 128, zeroBg, true);
+    const double expRatio = (mExp1.SumR + mExp1.SumG + mExp1.SumB) / (mExp0.SumR + mExp0.SumG + mExp0.SumB);
+    CheckNear(expRatio, 2.0, 0.04, "exposure +1 EV doubles linear star radiance (applied once, not squared)");
+    Check(expRatio < 3.0, "exposure not applied twice (ratio far from 4)");
+
+    // C05 UI<->linear mappings verified at UI boundary only.
+    CheckNear(BloomThresholdToUi(0.08F), 8.0, 1e-5, "C05 BloomThresholdToUi maps 0.08 linear to UI 8");
+    CheckNear(BloomThresholdFromUi(8.0F), 0.08, 1e-7, "C05 BloomThresholdFromUi maps UI 8 to linear 0.08");
+    CheckNear(BloomThresholdFromUi(BloomThresholdToUi(0.08F)), 0.08, 1e-7, "C05 threshold UI round-trip identity");
+    CheckNear(BloomIntensityFromUi(BloomIntensityToUi(0.5F)), 0.5, 1e-6, "C05 intensity sqrt(2*linear) mapping round-trip");
+    CheckNear(BloomIntensityToUi(0.5F), 1.0, 1e-6, "C05 intensity UI display for linear 0.5 is sqrt(1)=1");
+
+    // Classic bloom threshold and intensity behavior on bright star above linear threshold.
+    const Catalog bloomStar = MakeCatalog({MakeStar(201, Vector3{0.0F, 0.0F, 1.0F}, -2.0F, Color3{1.0F, 1.0F, 1.0F})});
+    Check(renderer->SetCatalog(bloomStar).HasValue(), "set bright star for bloom tests");
+    RenderSettings bloomS = baseS;
+    bloomS.BloomIntensity = 0.0F;
+    bloomS.BloomThreshold = 0.08F;
+
+    auto renderSum = [&](const RenderSettings& s, std::vector<float>& outVec) -> double
+    {
+        ClearTarget(context, rt, zeroBg);
+        renderer->Render(cam, s, target);
+        ReadTargetPixels(context, rt, outVec);
+        double sum = 0.0;
+        for (float v : outVec) sum += v;
+        return sum;
+    };
+
+    std::vector<float> imgB0, imgB1, imgBHalf;
+    const double sumB0 = renderSum(bloomS, imgB0);
+    bloomS.BloomIntensity = 1.0F;
+    const double sumB1 = renderSum(bloomS, imgB1);
+    bloomS.BloomIntensity = 0.5F;
+    const double sumBHalf = renderSum(bloomS, imgBHalf);
+
+    // Sum of bloom light alone = sum(render with intensity) - sum(render with intensity 0).
+    const double bloomDiff1 = sumB1 - sumB0;
+    const double bloomDiffHalf = sumBHalf - sumB0;
+    Check(bloomDiff1 > 0.05, "classic bloom intensity > 0 adds positive bloom energy");
+    CheckNear(bloomDiffHalf / bloomDiff1, 0.5, 0.03, "bloom intensity 0.5 vs 1.0 scales bloom energy linearly");
+
+    // Verify bloom halo extends spatially away from direct star center (difference pixels beyond 4 px).
+    double farHaloDiffSum = 0.0;
+    for (std::uint32_t y = 0; y < 128; ++y)
+    {
+        for (std::uint32_t x = 0; x < 128; ++x)
+        {
+            const double dx = static_cast<double>(x) + 0.5 - 64.0;
+            const double dy = static_cast<double>(y) + 0.5 - 64.0;
+            const double dist = std::sqrt(dx * dx + dy * dy);
+            if (dist > 4.0 && dist < 9.0)
+            {
+                const std::size_t idx = (static_cast<std::size_t>(y) * 128 + x) * 4;
+                for (int ch = 0; ch < 3; ++ch)
+                {
+                    const double d = static_cast<double>(imgB1[idx + ch]) - imgB0[idx + ch];
+                    if (d > 0.0) farHaloDiffSum += d;
+                }
+            }
+        }
+    }
+    Check(farHaloDiffSum > 0.01, "bloom produces halo energy beyond 4px from star center");
+
+    // Linear threshold used unscaled: threshold 0.0 admits far more taps than linear 0.08 (not 0.0008 after UI divide).
+    bloomS.BloomIntensity = 0.5F;
+    bloomS.BloomThreshold = 0.0F;
+    const double sumThresh0 = renderSum(bloomS, outPixels);
+    bloomS.BloomThreshold = 0.08F;
+    const double sumThresh008 = renderSum(bloomS, outPixels);
+    const double bloomAt0 = sumThresh0 - sumB0;
+    const double bloomAt008 = sumThresh008 - sumB0;
+    Check(bloomAt0 > bloomAt008, "lower linear bloom threshold yields more bloom than 0.08");
+    Check(bloomAt008 < 0.85 * bloomAt0, "bloom threshold 0.08 used as linear value (not divided by 100 UI scaling)");
+
+    // Extinction / dimming manual factors: 1/(1+strength), combined multiplicatively, uniform across screen.
+    const Catalog extStar = MakeCatalog({MakeStar(202, Vector3{0.0F, 0.0F, 1.0F}, 0.0F, Color3{1.0F, 1.0F, 1.0F})});
+    Check(renderer->SetCatalog(extStar).HasValue(), "set star for extinction/dimming tests");
+    RenderSettings extS = baseS;
+    extS.BloomIntensity = 0.0F;
+    auto integratedStarSum = [&]() -> double
+    {
+        ClearTarget(context, rt, zeroBg);
+        renderer->Render(cam, extS, target);
+        std::vector<float> tmp;
+        ReadTargetPixels(context, rt, tmp);
+        const Moments m = ComputeMoments(tmp, 128, 128, zeroBg, true);
+        return m.SumR + m.SumG + m.SumB;
+    };
+    const double sOff = integratedStarSum();
+    extS.ExtinctionPreview = 1.0F;
+    const double sExt1 = integratedStarSum();
+    extS.ExtinctionPreview = 0.0F;
+    extS.DimmingPreview = 1.0F;
+    const double sDim1 = integratedStarSum();
+    extS.DimmingPreview = 2.0F;
+    const double sDim2 = integratedStarSum();
+    extS.ExtinctionPreview = 1.0F;
+    const double sBoth = integratedStarSum();
+    CheckNear(sExt1 / sOff, 0.5, 0.01, "ExtinctionPreview=1 attenuates by 1/(1+1)=0.5");
+    CheckNear(sDim1 / sOff, 0.5, 0.01, "DimmingPreview=1 attenuates by 1/(1+1)=0.5");
+    CheckNear(sDim2 / sOff, 1.0 / 3.0, 0.01, "DimmingPreview=2 attenuates by 1/(1+2)=1/3");
+    CheckNear(sBoth / sOff, 1.0 / 6.0, 0.01, "combined Ext=1 Dim=2 attenuates multiplicatively to 1/6");
+
+    // Screen-position independence: same attenuation ratio for star offset by integer pixels (+24, +16).
+    extS.ExtinctionPreview = 0.0F;
+    extS.DimmingPreview = 0.0F;
+    const Vector3 offDir = DirectionFromPixelOffset(24.0F, 16.0F, cam, 128, 128);
+    const Catalog offExtStar = MakeCatalog({MakeStar(203, offDir, 0.0F, Color3{1.0F, 1.0F, 1.0F})});
+    auto renderSumRgb = [&]() -> double
+    {
+        ClearTarget(context, rt, zeroBg);
+        renderer->Render(cam, extS, target);
+        std::vector<float> tmp;
+        ReadTargetPixels(context, rt, tmp);
+        double s = 0.0;
+        for (std::size_t i = 0; i < tmp.size(); i += 4) s += tmp[i] + tmp[i + 1] + tmp[i + 2];
+        return s;
+    };
+    Check(renderer->SetCatalog(offExtStar).HasValue(), "set offset star for uniformity check");
+    const double offSBase = renderSumRgb();
+    extS.ExtinctionPreview = 1.0F;
+    const double offSAtten = renderSumRgb();
+    const double centerRatio = sExt1 / sOff;
+    const double offRatio = offSAtten / offSBase;
+    CheckNear(offRatio, 0.5, 0.01, "offset star attenuated by same 0.5 factor");
+    CheckNear(offRatio, centerRatio, 0.01, "attenuation factor is uniform (no screen-center approximation)");
+
+    // Resize behavior: new dims allocated on ResizeTarget, centroid moves to new center, old size rejected.
+    {
+        Check(renderer->SetCatalog(MakeCatalog({MakeStar(204, Vector3{0.0F, 0.0F, 1.0F}, 0.0F, Color3{1.0F, 1.0F, 1.0F})})).HasValue(), "resize set star");
+        RenderSettings pureS = baseS;
+        ClearTarget(context, rt, zeroBg);
+        renderer->Render(cam, pureS, {rt.Rtv.Get(), 128, 128});
+        std::vector<float> beforeOtherRtPixels;
+        ReadTargetPixels(context, rt, beforeOtherRtPixels);
+
+        RenderTargetFixture rtNew;
+        Check(CreateRenderTargetFixture(device, 256, 192, rtNew), "256x192 resize target fixture");
+        Check(renderer->ResizeTarget(256, 192).HasValue(), "ResizeTarget to 256x192 succeeds");
+        ClearTarget(context, rtNew, zeroBg);
+        Check(renderer->Render(cam, pureS, {rtNew.Rtv.Get(), 256, 192}).HasValue(), "Render into 256x192 target succeeds");
+        std::vector<float> newPixels;
+        Check(ReadTargetPixels(context, rtNew, newPixels), "256x192 readback succeeds");
+        const Moments mNew = ComputeMoments(newPixels, 256, 192, zeroBg, true);
+        CheckNear(mNew.MeanX, 128.0, 0.15, "resized star centroid X at new 256 center");
+        CheckNear(mNew.MeanY, 96.0, 0.15, "resized star centroid Y at new 192 center");
+
+        std::vector<float> afterOtherRtPixels;
+        ReadTargetPixels(context, rt, afterOtherRtPixels);
+        Check(beforeOtherRtPixels == afterOtherRtPixels, "rendering into resized RT does not touch other target pixels");
+
+        auto oldSizeRender = renderer->Render(cam, pureS, {rt.Rtv.Get(), 128, 128});
+        Check(oldSizeRender.HasError() && oldSizeRender.Error().Code == ErrorCode::InvalidInput
+            && oldSizeRender.Error().Field.has_value() && *oldSizeRender.Error().Field == "target",
+            "Render to old mismatched dims after resize rejected InvalidInput field=target");
+
+        const LONG refBeforeSameResize = DeviceRefCount(device);
+        for (int i = 0; i < 5; ++i) renderer->ResizeTarget(256, 192);
+        context->Flush();
+        Check(DeviceRefCount(device) == refBeforeSameResize, "same-size ResizeTarget calls do not recreate GPU resources");
+
+        // SoftHdr remains explicitly rejected with InvalidInput after C23 enables Classic presentation.
+        RenderSettings softHdr = pureS;
+        softHdr.Bloom = BloomMode::SoftHdr;
+        auto softRes = renderer->Render(cam, softHdr, {rtNew.Rtv.Get(), 256, 192});
+        Check(softRes.HasError() && softRes.Error().Code == ErrorCode::InvalidInput
+            && softRes.Error().Field.has_value() && *softRes.Error().Field == "render.bloomMode",
+            "SoftHdr remains rejected with InvalidInput field=render.bloomMode");
+    }
+
+    // Steady-state zero allocation with ACES + Srgb + positive bloom intensity active.
+    Check(renderer->ResizeTarget(128, 128).HasValue(), "resize back to 128 for allocation test");
+    RenderSettings heavyS = BaseSettings();
+    heavyS.Tonemapping = ToneMapping::ACES;
+    heavyS.Output = OutputTransform::Srgb;
+    heavyS.Bloom = BloomMode::Classic;
+    heavyS.BloomIntensity = 0.5F;
+    heavyS.BloomThreshold = 0.08F;
+    Check(renderer->SetCatalog(brightStar).HasValue(), "allocation test set bright catalog");
+    for (int i = 0; i < 10; ++i) renderer->Render(cam, heavyS, target);
+    context->Flush();
+    TAllocationCount = 0;
+    TCountAllocations = true;
+    for (int i = 0; i < 100; ++i) renderer->Render(cam, heavyS, target);
+    TCountAllocations = false;
+    Check(TAllocationCount == 0, "zero thread_local C++ heap allocations over 100 ACES+Srgb+ClassicBloom Render calls");
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    context->Flush();
 }
 
 void TestRealCatalogsAt1080p(ID3D11Device* device, ID3D11DeviceContext* context)
@@ -847,8 +1189,8 @@ int main()
     CheckNear(std::sqrt(mSingle.VarianceX), 2.0, 0.1, "legacy sigma=2 measured RMS radius X ~ 2.0");
     CheckNear(std::sqrt(mSingle.VarianceY), 2.0, 0.1, "legacy sigma=2 measured RMS radius Y ~ 2.0");
     CheckNear(mSingle.SumR, 1.0, 0.01, "normalized PSF integrated flux equals mag-0 flux (1.0)");
-    CheckNear(mSingle.SumG, mSingle.SumR, 1e-4, "white color G equals R");
-    CheckNear(mSingle.SumB, mSingle.SumR, 1e-4, "white color B equals R");
+    CheckNear(mSingle.SumG, mSingle.SumR, 0.015 * mSingle.SumR, "white color G matches R within R11G11B10 precision");
+    CheckNear(mSingle.SumB, mSingle.SumR, 0.015 * mSingle.SumR, "white color B matches R within R11G11B10 precision");
     bool alphaAllPreserved = true;
     bool cornerExactBg = (pixels[0] == bg[0] && pixels[1] == bg[1] && pixels[2] == bg[2]);
     for (std::size_t i = 0; i < pixels.size(); i += 4)
@@ -976,7 +1318,7 @@ int main()
             }
             linearityAlphaExact = linearityAlphaExact && (imgAB[i + 3] == bg[3]);
         }
-        Check(maxLinearityDiff < 1e-4F, "partially overlapping stars additive linearity (max pixel diff < 1e-4)");
+        Check(maxLinearityDiff < 0.001F, "partially overlapping stars additive linearity through R11G11B10 HDR target (max diff < 1e-3)");
         Check(linearityAlphaExact, "overlapping pair alpha preserved everywhere");
     }
 
@@ -1222,8 +1564,8 @@ int main()
             {"NaN camera FOV", ErrorCode::InvalidSettings, "", 4},
             {"NaN settings exposure", ErrorCode::InvalidSettings, "", 5},
             {"SoftHdr bloom rejected", ErrorCode::InvalidInput, "render.bloomMode", 6},
-            {"ACES tonemapping rejected", ErrorCode::InvalidInput, "render.toneMapping", 7},
-            {"Srgb output rejected", ErrorCode::InvalidInput, "render.outputTransform", 8},
+            {"out-of-range bloom threshold", ErrorCode::InvalidSettings, "render.bloomThreshold", 7},
+            {"FOV at pi upper bound", ErrorCode::InvalidSettings, "camera.verticalFovRadians", 8},
         };
 
         ComPtr<ID3D11Device> otherDev;
@@ -1253,8 +1595,8 @@ int main()
                 case 4: c.VerticalFovRadians = std::numeric_limits<float>::quiet_NaN(); break;
                 case 5: s.Exposure = std::numeric_limits<float>::quiet_NaN(); break;
                 case 6: s.Bloom = BloomMode::SoftHdr; break;
-                case 7: s.Tonemapping = ToneMapping::ACES; break;
-                case 8: s.Output = OutputTransform::Srgb; break;
+                case 7: s.BloomThreshold = 1.0F; break;
+                case 8: c.VerticalFovRadians = 3.14159265F; break;
                 default: break;
             }
 
@@ -1326,6 +1668,9 @@ int main()
         context->PSSetShader(nullptr, nullptr, 0);
         ID3D11Buffer* nullCb = nullptr;
         context->VSSetConstantBuffers(0, 1, &nullCb);
+        context->PSSetConstantBuffers(0, 1, &nullCb);
+        ID3D11SamplerState* nullSampler = nullptr;
+        context->PSSetSamplers(0, 1, &nullSampler);
         context->IASetInputLayout(nullptr);
         ID3D11Buffer* nullBuf = nullptr;
         const UINT zeroStride = 0;
@@ -1423,6 +1768,7 @@ int main()
         Check(DeviceRefCount(device.Get()) == beforeScopedRenderer, "renderer teardown releases all internal GPU resources");
     }
 
+    TestClassicPresentationAndBloom(device.Get(), context.Get());
     TestRealCatalogsAt1080p(device.Get(), context.Get());
 
     std::cout << "D3D11RendererTests: checks=" << Checks << " failures=" << Failures << '\n';

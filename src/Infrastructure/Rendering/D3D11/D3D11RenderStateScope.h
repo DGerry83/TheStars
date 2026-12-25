@@ -42,6 +42,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D11VertexShader> VertexShader_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> PixelShader_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> VsConstantBuffer_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> PsConstantBuffer_;
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> PsSampler0_;
     std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, kCapturedSrvSlots> VsSrvs_;
     std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, kCapturedSrvSlots> PsSrvs_;
 

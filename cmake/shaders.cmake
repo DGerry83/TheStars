@@ -188,3 +188,40 @@ function(thestars_add_star_splat_shaders target_name)
         ARTIFACTS "${vs_cso};${ps_cso};${vs_asm};${ps_asm};${vs_header};${ps_header}"
     )
 endfunction()
+
+function(thestars_add_classic_shaders target_name)
+    thestars_compile_hlsl(
+        BASENAME "Fullscreen.vert"
+        SOURCE "${THESTARS_SHADER_SOURCE_DIR}/Fullscreen.hlsl"
+        PROFILE "vs_5_0"
+        ENTRY "main"
+        ARRAY_SYMBOL "kFullscreenVertexShader"
+    )
+    set(fs_cso "${THESTARS_LAST_SHADER_CSO}")
+    set(fs_header "${THESTARS_LAST_SHADER_FXC_HEADER}")
+    set(fs_asm "${THESTARS_LAST_SHADER_ASM}")
+
+    thestars_compile_hlsl(
+        BASENAME "ClassicComposite.pixel"
+        SOURCE "${THESTARS_SHADER_SOURCE_DIR}/ClassicComposite.hlsl"
+        PROFILE "ps_5_0"
+        ENTRY "main"
+        ARRAY_SYMBOL "kClassicCompositePixelShader"
+    )
+    set(cc_cso "${THESTARS_LAST_SHADER_CSO}")
+    set(cc_header "${THESTARS_LAST_SHADER_FXC_HEADER}")
+    set(cc_asm "${THESTARS_LAST_SHADER_ASM}")
+
+    thestars_add_shader_bundle(
+        TARGET "${target_name}"
+        BUNDLE_TARGET "TheStarsClassicShaders"
+        NAMESPACE "TheStars"
+        HEADER_NAME "ClassicShaders.h"
+        SOURCE_NAME "ClassicShaders.cpp"
+        SYMBOLS "kFullscreenVertexShader;kClassicCompositePixelShader"
+        ENTRY_POINTS "main;main"
+        ENTRY_CONSTANTS "kFullscreenVertexEntryPoint;kClassicCompositeEntryPoint"
+        FXC_HEADERS "${fs_header};${cc_header}"
+        ARTIFACTS "${fs_cso};${cc_cso};${fs_asm};${cc_asm};${fs_header};${cc_header}"
+    )
+endfunction()

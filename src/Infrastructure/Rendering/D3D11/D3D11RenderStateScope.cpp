@@ -33,6 +33,12 @@ D3D11RenderStateScope::D3D11RenderStateScope(ID3D11DeviceContext* context) noexc
     ID3D11Buffer* vsCb = nullptr;
     Context_->VSGetConstantBuffers(0, 1, &vsCb);
     VsConstantBuffer_.Attach(vsCb);
+    ID3D11Buffer* psCb = nullptr;
+    Context_->PSGetConstantBuffers(0, 1, &psCb);
+    PsConstantBuffer_.Attach(psCb);
+    ID3D11SamplerState* psSampler0 = nullptr;
+    Context_->PSGetSamplers(0, 1, &psSampler0);
+    PsSampler0_.Attach(psSampler0);
 
     ID3D11ShaderResourceView* vsSrvs[kCapturedSrvSlots] = {};
     ID3D11ShaderResourceView* psSrvs[kCapturedSrvSlots] = {};
@@ -81,6 +87,10 @@ void D3D11RenderStateScope::Restore() noexcept
     Context_->PSSetShader(PixelShader_.Get(), nullptr, 0);
     ID3D11Buffer* vsCb = VsConstantBuffer_.Get();
     Context_->VSSetConstantBuffers(0, 1, &vsCb);
+    ID3D11Buffer* psCb = PsConstantBuffer_.Get();
+    Context_->PSSetConstantBuffers(0, 1, &psCb);
+    ID3D11SamplerState* psSampler0 = PsSampler0_.Get();
+    Context_->PSSetSamplers(0, 1, &psSampler0);
 
     ID3D11ShaderResourceView* vsSrvs[kCapturedSrvSlots];
     ID3D11ShaderResourceView* psSrvs[kCapturedSrvSlots];
@@ -112,6 +122,8 @@ void D3D11RenderStateScope::Restore() noexcept
     VertexShader_.Reset();
     PixelShader_.Reset();
     VsConstantBuffer_.Reset();
+    PsConstantBuffer_.Reset();
+    PsSampler0_.Reset();
     VsSrvs_.fill(Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>{});
     PsSrvs_.fill(Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>{});
     InputLayout_.Reset();

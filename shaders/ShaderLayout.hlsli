@@ -22,18 +22,47 @@ struct StarData
     float TemperatureK;
 };
 
+static const float kStarSplatPi = 3.14159265f;
+static const float kArcminPerRadian = 10800.0f;
+static const float kMinSigmaPixels = 0.5f;
+static const float kMaxSigmaPixels = 100.0f;
+static const float kPsfFootprintSigmas = 3.5f;
+static const float kBehindCameraLimitZ = 0.001f;
+static const int kStarSizeModeAngular = 0;
+static const int kStarSizeModeLegacy = 1;
+
+#ifdef THESTARS_CLASSIC_COMPOSITE_LAYOUT
+
+// ClassicCompositeConstants (PS b0, total size 48 bytes, three 16-byte registers; 9 variables):
+//   offset 0:  float2 ScreenSize (8), float2 InvScreenSize (8) at 8
+//   offset 16: float BloomThreshold (4, linear), float BloomIntensity (4, linear) at 20,
+//              float ExtinctionPreview (4, strength), float DimmingPreview (4, strength) at 28
+//   offset 32: int EnableTonemapping (4, 0=Off 1=ACES), int OutputSrgb (4, 0=Linear 1=Srgb) at 36,
+//              float2 ReservedPad (8) at 40
+// Exposure is already baked into StarHDRTexture by StarSplat; composite never multiplies Exposure again.
+cbuffer ClassicCompositeConstants : register(b0)
+{
+    float2 ScreenSize : packoffset(c0.x);
+    float2 InvScreenSize : packoffset(c0.z);
+    float BloomThreshold : packoffset(c1.x);
+    float BloomIntensity : packoffset(c1.y);
+    float ExtinctionPreview : packoffset(c1.z);
+    float DimmingPreview : packoffset(c1.w);
+    int EnableTonemapping : packoffset(c2.x);
+    int OutputSrgb : packoffset(c2.y);
+    float2 ReservedPad : packoffset(c2.z);
+};
+
+// PS-stage t0/b0/s0 are independent of VS-stage StarCatalog t0 and StarSplatConstants b0.
+Texture2D<float3> StarHDRTexture : register(t0);
+SamplerState linearSampler : register(s0);
+
+#else
+
 StructuredBuffer<StarData> StarCatalog : register(t0);
 
 // StarSplatConstants (register b0, total size 96 bytes, six 16-byte registers; 12 variables):
 // Explicit packoffset prevents HLSL scalar gap backfilling into float3 tails.
-//   offset 0:  float3 CameraRight (12)
-//   offset 16: float3 CameraUp (12)
-//   offset 32: float3 CameraForward (12)
-//   offset 48: float VerticalFovRadians (4), float AspectRatio (4) at 52, float2 TargetSize (8) at 56
-//   offset 64: float Exposure (4, EV stops), int StarSizeMode (4, 0=Angular, 1=Legacy) at 68,
-//              float AngularSigmaArcmin (4) at 72, float LegacyPixelSigma (4) at 76
-//   offset 80: float3 CatalogRotationDegrees (12; X tilt then Y yaw then Z roll), uint CatalogCount (4) at 92
-// C21 C++ mirror must use matching field order/types and static_assert sizeof == 96 and offsetof values.
 cbuffer StarSplatConstants : register(b0)
 {
     float3 CameraRight : packoffset(c0.x);
@@ -50,15 +79,6 @@ cbuffer StarSplatConstants : register(b0)
     uint CatalogCount : packoffset(c5.w);
 };
 
-static const float kStarSplatPi = 3.14159265f;
-static const float kArcminPerRadian = 10800.0f;
-static const float kMinSigmaPixels = 0.5f;
-static const float kMaxSigmaPixels = 100.0f;
-static const float kPsfFootprintSigmas = 3.5f;
-static const float kBehindCameraLimitZ = 0.001f;
-static const int kStarSizeModeAngular = 0;
-static const int kStarSizeModeLegacy = 1;
-
 struct StarSplatVarying
 {
     float4 Position : SV_POSITION;
@@ -66,5 +86,7 @@ struct StarSplatVarying
     nointerpolation float2 StarCenterPx : TEXCOORD1;
     nointerpolation float SigmaPx : TEXCOORD2;
 };
+
+#endif
 
 #endif

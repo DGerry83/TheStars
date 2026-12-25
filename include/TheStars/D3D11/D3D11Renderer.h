@@ -33,11 +33,15 @@ public:
     D3D11Renderer(D3D11Renderer&&) = delete;
     D3D11Renderer& operator=(D3D11Renderer&&) = delete;
 
-    // C21 linear additive path: call ResizeTarget before Render with matching RTV
-    // dimensions; SetCatalog validates/uploads explicitly (empty catalog supported,
-    // Render before SetCatalog draws zero stars). C21 requires ToneMapping::Off,
-    // OutputTransform::Linear, and BloomMode::Classic (bloom pass itself arrives in
-    // later chunks). Render never clears the target and restores touched D3D11 state.
+    // Call ResizeTarget before Render with matching RTV dimensions (allocates internal
+    // HDR target on ResizeTarget only); SetCatalog validates/uploads explicitly (empty
+    // catalog supported; Render before SetCatalog draws zero stars). C23 supports
+    // BloomMode::Classic (including BloomIntensity == 0), ToneMapping Off/ACES, and
+    // OutputTransform Linear/Srgb independently (Off + Linear preserves linear HDR).
+    // ExtinctionPreview/DimmingPreview are manual multipliers 1/(1+strength) at strength > 0.
+    // BloomMode::SoftHdr is rejected with InvalidInput until C24. Exposure is applied
+    // once into the linear HDR target; Render additively composites onto caller RTV
+    // without clearing it, preserving caller background and alpha, and restores state.
     Result<None> SetCatalog(const Catalog& catalog);
     Result<None> ResizeTarget(std::uint32_t width, std::uint32_t height);
     Result<None> Render(
