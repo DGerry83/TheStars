@@ -168,6 +168,14 @@ Error MakeHResultError(HRESULT hr, const char* field, const char* message, bool 
     return error;
 }
 
+Error MakeDeviceLostLatchedError(long platformCode)
+{
+    Error error(ErrorCode::DeviceRemoved, "D3D11 renderer is in device-removed state; caller must recreate it");
+    error.Field = "device";
+    error.PlatformCode = static_cast<std::int64_t>(platformCode);
+    return error;
+}
+
 Result<None> MakeInvalidSettingsResult(const char* field, const char* message)
 {
     Error error(ErrorCode::InvalidSettings, message);
@@ -326,6 +334,10 @@ struct D3D11Renderer::Impl
     RenderSettings LastCountSettings{};
     std::uint32_t LastCountWidth = 0;
     std::uint32_t LastCountHeight = 0;
+
+    long SimulatedRenderFailureHr = 0;
+    bool DeviceLost = false;
+    long DeviceLostPlatformCode = 0;
 };
 
 D3D11Renderer::D3D11Renderer(std::unique_ptr<Impl> impl) noexcept : Impl_(std::move(impl))
@@ -333,6 +345,17 @@ D3D11Renderer::D3D11Renderer(std::unique_ptr<Impl> impl) noexcept : Impl_(std::m
 }
 
 D3D11Renderer::~D3D11Renderer() = default;
+
+namespace Testing
+{
+void SetSimulatedRenderFailureForTesting(D3D11Renderer* renderer, long failureHresult)
+{
+    if (renderer != nullptr && renderer->Impl_ != nullptr)
+    {
+        renderer->Impl_->SimulatedRenderFailureHr = failureHresult;
+    }
+}
+}
 
 Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::Create(
     ID3D11Device* device,
@@ -586,6 +609,22 @@ Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
 {
     try
     {
+        if (Impl_->DeviceLost)
+        {
+            return Result<None>::Failure(MakeDeviceLostLatchedError(Impl_->DeviceLostPlatformCode));
+        }
+        auto trackResult = [this](Result<None> r) -> Result<None>
+        {
+            if (r.HasError() && r.Error().Code == ErrorCode::DeviceRemoved)
+            {
+                Impl_->DeviceLost = true;
+                if (r.Error().PlatformCode.has_value())
+                {
+                    Impl_->DeviceLostPlatformCode = static_cast<long>(*r.Error().PlatformCode);
+                }
+            }
+            return r;
+        };
         const auto report = CatalogValidator::Validate(catalog);
         if (report.HasErrors())
         {
@@ -634,7 +673,7 @@ Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
                 "catalog.buffer");
             if (bufferResult.HasError())
             {
-                return Result<None>::Failure(bufferResult.Error());
+                return trackResult(Result<None>::Failure(bufferResult.Error()));
             }
             newBuffer = std::move(bufferResult).Value();
 
@@ -642,7 +681,7 @@ Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
                 Impl_->Device, newBuffer.Get(), nullptr, "catalog.srv");
             if (srvResult.HasError())
             {
-                return Result<None>::Failure(srvResult.Error());
+                return trackResult(Result<None>::Failure(srvResult.Error()));
             }
             newSrv = std::move(srvResult).Value();
         }
@@ -666,6 +705,22 @@ Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
 
 Result<None> D3D11Renderer::ResizeTarget(std::uint32_t width, std::uint32_t height)
 {
+    if (Impl_->DeviceLost)
+    {
+        return Result<None>::Failure(MakeDeviceLostLatchedError(Impl_->DeviceLostPlatformCode));
+    }
+    auto trackResult = [this](Result<None> r) -> Result<None>
+    {
+        if (r.HasError() && r.Error().Code == ErrorCode::DeviceRemoved)
+        {
+            Impl_->DeviceLost = true;
+            if (r.Error().PlatformCode.has_value())
+            {
+                Impl_->DeviceLostPlatformCode = static_cast<long>(*r.Error().PlatformCode);
+            }
+        }
+        return r;
+    };
     if (width == 0)
     {
         return Result<None>::Failure(MakeInvalidInputError("width", "ResizeTarget width must be nonzero"));
@@ -694,25 +749,25 @@ Result<None> D3D11Renderer::ResizeTarget(std::uint32_t width, std::uint32_t heig
         Impl_->Device, width, height, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.hdrTarget");
     if (hdrResult.HasError())
     {
-        return Result<None>::Failure(hdrResult.Error());
+        return trackResult(Result<None>::Failure(hdrResult.Error()));
     }
     auto tempResult = D3D11ResourceFactory::CreateRenderTargetTexture(
         Impl_->Device, halfW, halfH, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softTempTarget");
     if (tempResult.HasError())
     {
-        return Result<None>::Failure(tempResult.Error());
+        return trackResult(Result<None>::Failure(tempResult.Error()));
     }
     auto blurResult = D3D11ResourceFactory::CreateRenderTargetTexture(
         Impl_->Device, halfW, halfH, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softBlurTarget");
     if (blurResult.HasError())
     {
-        return Result<None>::Failure(blurResult.Error());
+        return trackResult(Result<None>::Failure(blurResult.Error()));
     }
     auto fullBloomResult = D3D11ResourceFactory::CreateRenderTargetTexture(
         Impl_->Device, width, height, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softFullBloomTarget");
     if (fullBloomResult.HasError())
     {
-        return Result<None>::Failure(fullBloomResult.Error());
+        return trackResult(Result<None>::Failure(fullBloomResult.Error()));
     }
 
     RenderTargetTextureResources newHdr = std::move(hdrResult).Value();
@@ -739,7 +794,23 @@ Result<None> D3D11Renderer::Render(
     const RenderTarget& target)
 {
     D3D11RenderStateScope stateScope(Impl_->Context);
+    auto trackResult = [this](Result<None> r) -> Result<None>
+    {
+        if (r.HasError() && r.Error().Code == ErrorCode::DeviceRemoved)
+        {
+            Impl_->DeviceLost = true;
+            if (r.Error().PlatformCode.has_value())
+            {
+                Impl_->DeviceLostPlatformCode = static_cast<long>(*r.Error().PlatformCode);
+            }
+        }
+        return r;
+    };
 
+    if (Impl_->DeviceLost)
+    {
+        return Result<None>::Failure(MakeDeviceLostLatchedError(Impl_->DeviceLostPlatformCode));
+    }
     if (target.Rtv == nullptr)
     {
         return Result<None>::Failure(
@@ -773,6 +844,13 @@ Result<None> D3D11Renderer::Render(
     if (settingsValidation.HasError())
     {
         return Result<None>::Failure(settingsValidation.Error());
+    }
+
+    const HRESULT simHr = static_cast<HRESULT>(Impl_->SimulatedRenderFailureHr);
+    if (Impl_->SimulatedRenderFailureHr != 0 && FAILED(simHr))
+    {
+        return trackResult(Result<None>::Failure(MakeHResultError(
+            simHr, "simulatedRenderFailure", "Simulated render failure from internal test seam")));
     }
 
     StarSplatConstantsData constants{};
@@ -816,13 +894,13 @@ Result<None> D3D11Renderer::Render(
         Impl_->Context, Impl_->StarSplatCB.Get(), &constants, sizeof(constants), "starSplatCB");
     if (starCbMap.HasError())
     {
-        return starCbMap;
+        return trackResult(starCbMap);
     }
     auto compCbMap = UploadConstantBuffer(
         Impl_->Context, Impl_->CompositeCB.Get(), &compConstants, sizeof(compConstants), "compositeCB");
     if (compCbMap.HasError())
     {
-        return compCbMap;
+        return trackResult(compCbMap);
     }
 
     const D3D11_VIEWPORT viewport{0.0F, 0.0F, targetW, targetH, 0.0F, 1.0F};
@@ -908,7 +986,7 @@ Result<None> D3D11Renderer::Render(
         preConstants.InvOutputSize[1] = 1.0F / halfHf;
         auto preMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftPrefilterCB.Get(),
             &preConstants, sizeof(preConstants), "softPrefilterCB");
-        if (preMap.HasError()) return preMap;
+        if (preMap.HasError()) return trackResult(preMap);
 
         Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
         Impl_->Context->RSSetViewports(1, &halfViewport);
@@ -929,7 +1007,7 @@ Result<None> D3D11Renderer::Render(
         blurConstants.Pad = 0.0F;
         auto blurMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftBlurCB.Get(),
             &blurConstants, sizeof(blurConstants), "softBlurCB");
-        if (blurMap.HasError()) return blurMap;
+        if (blurMap.HasError()) return trackResult(blurMap);
 
         Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
         ID3D11RenderTargetView* blurRtv = Impl_->SoftBlurTarget.Rtv.Get();
@@ -957,7 +1035,7 @@ Result<None> D3D11Renderer::Render(
         upConstants.Pad = 0.0F;
         auto upMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftBlurCB.Get(),
             &upConstants, sizeof(upConstants), "softUpscaleCB");
-        if (upMap.HasError()) return upMap;
+        if (upMap.HasError()) return trackResult(upMap);
 
         Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
         Impl_->Context->RSSetViewports(1, &viewport);
@@ -981,8 +1059,8 @@ Result<None> D3D11Renderer::Render(
     const HRESULT removedHr = Impl_->Device->GetDeviceRemovedReason();
     if (FAILED(removedHr))
     {
-        return Result<None>::Failure(MakeHResultError(
-            removedHr, "device", "D3D11 device removed during star render passes", true));
+        return trackResult(Result<None>::Failure(MakeHResultError(
+            removedHr, "device", "D3D11 device removed during star render passes", true)));
     }
 
     if (Impl_->VisibleCountDirty

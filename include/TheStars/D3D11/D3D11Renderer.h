@@ -15,6 +15,13 @@ struct ID3D11DeviceContext;
 
 namespace TheStars
 {
+class D3D11Renderer;
+
+namespace Testing
+{
+void SetSimulatedRenderFailureForTesting(D3D11Renderer* renderer, long failureHresult);
+}
+
 class D3D11Renderer
 {
 public:
@@ -56,5 +63,7 @@ private:
     std::unique_ptr<Impl> Impl_;
 
     explicit D3D11Renderer(std::unique_ptr<Impl> impl) noexcept;
+
+    friend void Testing::SetSimulatedRenderFailureForTesting(D3D11Renderer* renderer, long failureHresult);
 };
 }

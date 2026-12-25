@@ -92,6 +92,9 @@ void D3D11RenderStateScope::Restore() noexcept
     ID3D11SamplerState* psSampler0 = PsSampler0_.Get();
     Context_->PSSetSamplers(0, 1, &psSampler0);
 
+    ID3D11RenderTargetView* nullRtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+    Context_->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, nullRtvs, nullptr);
+
     ID3D11ShaderResourceView* vsSrvs[kCapturedSrvSlots];
     ID3D11ShaderResourceView* psSrvs[kCapturedSrvSlots];
     for (std::size_t i = 0; i < kCapturedSrvSlots; ++i)
