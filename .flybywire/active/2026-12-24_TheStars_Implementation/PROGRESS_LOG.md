@@ -37,7 +37,8 @@
 | C30 | Done | Capture-aware input router, Win32 hook, Composition camera/input smoke, 100-check tests; IMP-C30 | Combined Debug/Release CTest 27/27; 20/20 repeats; zero-allocation dispatch; interactive input/close passed | G3: PASS; G6: PASS | Input/navigation contract ready for C34 |
 | C31 | Done | 184 centralized strings, exact ImGui palette/typography/scales, UI tests; IMP-C31 | Combined Debug/Release CTest 27/27; 1070 UI checks; all-scale smoke; package audits clean | G3: PASS; G6: PASS | Visual/string contract ready for C34 |
 | C32 | Done | Settings/session values/validators/repositories/use cases, JSON schemas/defaults, tests; IMP-C32 | Combined Debug/Release CTest 27/27; 47 application + 1002 repository checks; install/schema/native audits passed | G3: PASS; G6: PASS | Versioned settings/session persistence ready for C34 |
-| C33-C41 | Pending | - | - | - | Continue through C36 without routine input |
+| C33 | Done | Generator presenter/view state/dialog interface and 96-check tests; IMP-C33 | Debug/Release CTest 28/28; presenter actions/state/failure/preservation tests passed; package/dependency audits clean | G3: PASS; G6: PASS | Passive MVP contract ready for C34 UI wiring |
+| C34-C41 | Pending | - | - | - | Continue through C36 without routine input |
 
 ### Blockers
 
