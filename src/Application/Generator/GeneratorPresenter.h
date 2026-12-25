@@ -106,6 +106,8 @@ private:
     friend class GeneratorStateView;
 
     bool EffectiveReadOnly() const noexcept;
+    Catalog BuildSaveSnapshot() const;
+    Result<None> SaveCatalogToPath(const std::filesystem::path& path, bool overwrite);
     bool HasUnappliedDraftRelativeToBase() const noexcept;
     void AddNotification(const std::string& stringId, const std::string& text, NotificationSeverity severity);
     void RecordFailure(const Error& error, const std::string& stringId, const std::string& text);
@@ -149,6 +151,7 @@ private:
     bool ProtectionUnlocked_ = false;
     bool NewProceduralDraft_ = false;
     bool IsDirty_ = false;
+    bool RotationDirty_ = false;
     bool UiVisible_ = true;
 
     std::uint64_t GenerationRequestId_ = 0;

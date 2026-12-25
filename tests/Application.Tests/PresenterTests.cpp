@@ -1431,6 +1431,246 @@ int main()
               "Presenter destructor without explicit Shutdown cancels, removes listener and joins queue executor");
     }
 
+    // CE regression: rotation + explicit unlock persistence, CatalogId/dirty/list cache, failure preservation
+    {
+        Harness h;
+        auto p = h.MakePresenter();
+        const std::filesystem::path folder = dir / "catalog_folder";
+        const std::filesystem::path copyPath = folder / "sky_copy.bin";
+        const std::filesystem::path otherPath = folder / "other.bin";
+
+        Catalog rawSky = MakeCatalog("Sky Copy", true, 42, CatalogOrigin::Hyg);
+        CatalogMetadata skyMeta = rawSky.Metadata();
+        skyMeta.Rotation = EulerDegrees{290.0F, 0.0F, 23.33F};
+        skyMeta.SourceName = "HYG provenance";
+        skyMeta.DataLicense = "CC BY-SA 4.0";
+        Catalog skyWithMeta(CatalogId{}, skyMeta, rawSky.Stars(), std::optional<std::uint32_t>{7});
+        h.Catalogs.Stored[copyPath.generic_string()] = skyWithMeta;
+        h.Catalogs.Stored[otherPath.generic_string()] = MakeCatalog("Other Sky", false, 77);
+        h.Catalogs.Entries[folder.generic_string()] = {
+            CatalogMetadataEntry{copyPath, skyWithMeta.Metadata()},
+            CatalogMetadataEntry{otherPath, MakeCatalog("Other Sky", false, 77).Metadata()}};
+
+        Check(p->LoadCatalog(copyPath).HasValue(), "CE load read-only RealSky-like copy succeeds");
+        Check(p->RefreshCatalogList(folder).HasValue(), "CE populate catalog list cache before save");
+        p->SetRotation(skyWithMeta.Metadata().Rotation);
+        const auto beforeEdit = h.StateView.Project(*p);
+        const CatalogId priorCatalogId = beforeEdit.ActiveCatalog->Id();
+        const auto priorStars = beforeEdit.ActiveCatalog->Stars();
+        Check(beforeEdit.ActiveCatalog->Id().High != 0 || beforeEdit.ActiveCatalog->Id().Low != 0,
+              "CE loaded catalog has nonzero runtime CatalogId");
+
+        Check(p->UnlockActiveCatalog().HasValue() && h.StateView.Project(*p).ProtectionUnlocked,
+              "CE explicit UnlockActiveCatalog sets transient unlock");
+        Check(p->SetRotation(EulerDegrees{0.0F, 0.0F, 0.0F}).HasValue(), "CE set rotation to zero through presenter");
+        const auto afterRotEdit = h.StateView.Project(*p);
+        Check(afterRotEdit.IsDirty, "CE rotation edit marks combined view dirty (pre-fix fails here)");
+        Check(afterRotEdit.ProtectionUnlocked && !afterRotEdit.ReadOnly, "CE unlocked state remains active before save");
+
+        const auto saveRes = p->SaveActiveCatalog(true);
+        Check(saveRes.HasValue(), "CE unlocked SaveActiveCatalog succeeds");
+        const auto storedIt = h.Catalogs.Stored.find(copyPath.generic_string());
+        Check(storedIt != h.Catalogs.Stored.end(), "CE saved catalog stored in repository");
+        CatalogMetadata expectedMeta = skyMeta;
+        expectedMeta.Rotation = EulerDegrees{0.0F, 0.0F, 0.0F};
+        expectedMeta.ReadOnly = false;
+        const auto afterSave = h.StateView.Project(*p);
+        Check(storedIt != h.Catalogs.Stored.end() && storedIt->second.Metadata().Rotation == EulerDegrees{0.0F, 0.0F, 0.0F},
+              "CE saved repository catalog has zero rotation metadata (pre-fix stale rotation)");
+        Check(storedIt != h.Catalogs.Stored.end() && !storedIt->second.Metadata().ReadOnly,
+              "CE unlocked save persists ReadOnly=false (pre-fix retains ReadOnly=true)");
+        Check(storedIt != h.Catalogs.Stored.end() && storedIt->second.Stars() == priorStars &&
+                  storedIt->second.Metadata().DisplayName == skyMeta.DisplayName,
+              "CE saved repository star records unchanged");
+        Check(afterSave.ActiveCatalog != nullptr && afterSave.ActiveCatalog->Metadata().Rotation == EulerDegrees{0.0F, 0.0F, 0.0F} &&
+                  !afterSave.ActiveCatalog->Metadata().ReadOnly &&
+                  afterSave.ActiveCatalog->Metadata() == expectedMeta &&
+                  afterSave.ActiveCatalog->Stars() == priorStars &&
+                  afterSave.ActiveCatalog->RecipeVersion() == std::optional<std::uint32_t>{7} &&
+                  afterSave.ActiveCatalog->Id() == priorCatalogId,
+              "CE published active snapshot merges rotation and ReadOnly with identical CatalogId/stars/metadata");
+        Check(afterSave.ActiveCatalog == h.Publisher.Snapshot() &&
+                  h.Publisher.Snapshot() != nullptr &&
+                  (afterSave.ActiveCatalog->Metadata().Rotation == EulerDegrees{0.0F, 0.0F, 0.0F}),
+              "CE presenter ActiveCatalog and Publisher snapshot are the published post-save snapshot");
+        Check(!afterSave.IsDirty && !afterSave.ProtectionUnlocked && !afterSave.ReadOnly &&
+                  afterSave.StatusStringId == "status.catalogSaved",
+              "CE successful unlocked save clears dirty flags, resets temporary unlock, keeps editable catalog");
+        Check(afterSave.CatalogEntries.size() == 2,
+              "CE catalog list entry count unchanged after save");
+        const auto listCopyIt = std::find_if(afterSave.CatalogEntries.begin(), afterSave.CatalogEntries.end(),
+            [&](const CatalogMetadataEntry& e) { return e.Path == copyPath; });
+        const auto listOtherIt = std::find_if(afterSave.CatalogEntries.begin(), afterSave.CatalogEntries.end(),
+            [&](const CatalogMetadataEntry& e) { return e.Path == otherPath; });
+        Check(listCopyIt != afterSave.CatalogEntries.end() && listCopyIt->Metadata == expectedMeta,
+              "CE matching path cached catalog-list metadata updated to saved values (CE-D4)");
+        Check(listOtherIt != afterSave.CatalogEntries.end() &&
+                  listOtherIt->Metadata == h.Catalogs.Entries[folder.generic_string()][1].Metadata,
+              "CE non-matching cached catalog-list entry untouched (CE-D4)");
+
+        Check(p->LoadCatalog(otherPath).HasValue() &&
+                  h.StateView.Project(*p).ActiveCatalog->Metadata().DisplayName == "Other Sky",
+              "CE switch away to another catalog succeeds");
+        Check(p->LoadCatalog(copyPath).HasValue(), "CE switch back reloads saved catalog from repository");
+        const auto afterReload = h.StateView.Project(*p);
+        Check(afterReload.ActiveCatalog != nullptr &&
+                  afterReload.ActiveCatalog->Metadata().Rotation == EulerDegrees{0.0F, 0.0F, 0.0F} &&
+                  !afterReload.ActiveCatalog->Metadata().ReadOnly &&
+                  afterReload.ActiveCatalog->Stars() == priorStars &&
+                  afterReload.ActiveCatalog->Metadata() == expectedMeta &&
+                  !afterReload.IsDirty && !afterReload.ReadOnly && !afterReload.ProtectionUnlocked,
+              "CE switch back reload preserves saved zero rotation, ReadOnly=false, records, clean state");
+    }
+
+    {
+        Harness h;
+        auto p = h.MakePresenter();
+        const std::filesystem::path roPath = dir / "ce_protected.bin";
+        Catalog raw = MakeCatalog("Protected Sky", true, 9, CatalogOrigin::Hyg);
+        CatalogMetadata meta = raw.Metadata();
+        meta.Rotation = EulerDegrees{12.0F, 34.0F, 56.0F};
+        h.Catalogs.Stored[roPath.generic_string()] = Catalog(CatalogId{}, meta, raw.Stars(), std::nullopt);
+        p->LoadCatalog(roPath);
+
+        const auto baseView = h.StateView.Project(*p);
+        p->SetRotation(EulerDegrees{1.0F, 2.0F, 3.0F});
+        Check(h.StateView.Project(*p).IsDirty, "CE protected rotation edit marks dirty");
+        const auto protSave = p->SaveActiveCatalog(true);
+        Check(!protSave.HasValue() && protSave.Error().Field == std::optional<std::string>{"readOnly"} &&
+                  h.Catalogs.SaveCalls.empty(),
+              "CE protected in-place Save remains rejected before repository write");
+        const auto afterRejected = h.StateView.Project(*p);
+        Check(afterRejected.ActiveCatalog == baseView.ActiveCatalog && h.Publisher.Snapshot() == baseView.ActiveCatalog &&
+                  afterRejected.ActiveCatalogPath == roPath && !afterRejected.ProtectionUnlocked && afterRejected.IsDirty,
+              "CE protected Save rejection preserves active/publisher/path/protection/dirty");
+
+        const std::filesystem::path protAsPath = dir / "ce_prot_copy.bin";
+        Check(p->SaveCatalogAs(protAsPath, false).HasValue(), "CE protected Save As to new path succeeds");
+        const auto protStored = h.Catalogs.Stored.find(protAsPath.generic_string());
+        const auto afterProtAs = h.StateView.Project(*p);
+        Check(protStored != h.Catalogs.Stored.end() &&
+                  protStored->second.Metadata().Rotation == EulerDegrees{1.0F, 2.0F, 3.0F} &&
+                  protStored->second.Metadata().ReadOnly,
+              "CE protected Save As writes current rotation while retaining ReadOnly=true (pre-fix fails rotation)");
+        Check(afterProtAs.ActiveCatalog != nullptr && afterProtAs.ActiveCatalog->Metadata().ReadOnly &&
+                  afterProtAs.ActiveCatalog->Metadata().Rotation == EulerDegrees{1.0F, 2.0F, 3.0F} &&
+                  afterProtAs.ReadOnly && !afterProtAs.ProtectionUnlocked && !afterProtAs.IsDirty &&
+                  afterProtAs.ActiveCatalogPath == protAsPath,
+              "CE protected Save As publishes ReadOnly copy, resets path and dirty state");
+
+        Check(p->UnlockActiveCatalog().HasValue() && p->SetRotation(EulerDegrees{7.0F, 8.0F, 9.0F}).HasValue(),
+              "CE unlock and edit rotation on protected copy");
+        const std::filesystem::path unlockedAsPath = dir / "ce_unlocked_copy.bin";
+        Check(p->SaveCatalogAs(unlockedAsPath, false).HasValue(), "CE unlocked Save As succeeds");
+        const auto unlStored = h.Catalogs.Stored.find(unlockedAsPath.generic_string());
+        const auto afterUnlAs = h.StateView.Project(*p);
+        Check(unlStored != h.Catalogs.Stored.end() &&
+                  !unlStored->second.Metadata().ReadOnly &&
+                  unlStored->second.Metadata().Rotation == EulerDegrees{7.0F, 8.0F, 9.0F} &&
+                  !afterUnlAs.ReadOnly && !afterUnlAs.ProtectionUnlocked && !afterUnlAs.IsDirty,
+              "CE unlocked Save As clears persisted ReadOnly and resets temporary unlock");
+
+        // Revert rotation vs unsaved-generated catalog dirty independence (CE-D2)
+        p->NewProceduralSky();
+        const auto rGen = RecipeWithSeedCount(4501, 64);
+        p->SetGenerationSettings(rGen.Settings);
+        Check(p->Generate().HasValue(), "CE generated dirty test submits job");
+        const GenerationJobId genJob = h.Executor.StartIds.back();
+        h.Executor.Deliver(genJob, Result<Catalog>::Success(MakeGeneratedFromRecipe(rGen)));
+        p->PumpGeneration();
+        const auto afterGenView = h.StateView.Project(*p);
+        Check(afterGenView.IsDirty && afterGenView.ActiveCatalog != nullptr, "CE unsaved generated catalog starts dirty");
+        p->SetRotation(EulerDegrees{5.0F, 6.0F, 7.0F});
+        Check(h.StateView.Project(*p).IsDirty, "CE rotating unsaved generated catalog keeps dirty");
+        p->SetRotation(afterGenView.ActiveCatalog->Metadata().Rotation);
+        Check(h.StateView.Project(*p).IsDirty,
+              "CE reverting rotation to active metadata clears only rotation dirty and never unsaved-generated dirty");
+
+        // Clean loaded catalog rotation revert clears combined dirty when no catalog dirty exists
+        const std::filesystem::path cleanRotPath = dir / "ce_clean_rot.bin";
+        CatalogMetadata cleanMeta = MakeCatalog("Clean Rot", false).Metadata();
+        cleanMeta.Rotation = EulerDegrees{10.0F, 20.0F, 30.0F};
+        h.Catalogs.Stored[cleanRotPath.generic_string()] = MakeCatalog("Clean Rot", false);
+        h.Catalogs.Stored[cleanRotPath.generic_string()] = Catalog(CatalogId{}, cleanMeta,
+            MakeCatalog("Clean Rot", false).Stars(), std::nullopt);
+        p->LoadCatalog(cleanRotPath);
+        Check(!h.StateView.Project(*p).IsDirty, "CE loaded clean catalog not dirty");
+        p->SetRotation(EulerDegrees{11.0F, 20.0F, 30.0F});
+        Check(h.StateView.Project(*p).IsDirty, "CE non-zero rotation delta marks clean catalog dirty");
+        p->SetRotation(EulerDegrees{10.0F, 20.0F, 30.0F});
+        Check(!h.StateView.Project(*p).IsDirty, "CE reverting rotation on clean catalog clears rotation dirty");
+        p->SetRotation(EulerDegrees{15.0F, 20.0F, 30.0F});
+        p->NewProceduralSky();
+        Check(!h.StateView.Project(*p).IsDirty, "CE NewProceduralSky resets rotation dirty state");
+    }
+
+    {
+        Harness h;
+        auto p = h.MakePresenter();
+        const std::filesystem::path roPath = dir / "ce_repo_fail.bin";
+        CatalogMetadata meta = MakeCatalog("RO Fail", true).Metadata();
+        meta.Rotation = EulerDegrees{20.0F, 30.0F, 40.0F};
+        h.Catalogs.Stored[roPath.generic_string()] = Catalog(CatalogId{}, meta,
+            MakeCatalog("RO Fail", true).Stars(), std::nullopt);
+        p->LoadCatalog(roPath);
+        p->UnlockActiveCatalog();
+        p->SetRotation(EulerDegrees{50.0F, 60.0F, 70.0F});
+        const auto beforeRepoFail = h.StateView.Project(*p);
+        const auto pubBefore = p->Publisher().Snapshot();
+        const std::size_t entriesBefore = beforeRepoFail.CatalogEntries.size();
+
+        h.Catalogs.SaveFailure = Error{ErrorCode::FileWriteFailed, "Injected disk write failure"};
+        const auto repoFailRes = p->SaveActiveCatalog(true);
+        const auto afterRepoFail = h.StateView.Project(*p);
+        Check(!repoFailRes.HasValue() && repoFailRes.Error().Code == ErrorCode::FileWriteFailed,
+              "CE repository save failure propagates FileWriteFailed");
+        Check(afterRepoFail.ActiveCatalog == beforeRepoFail.ActiveCatalog &&
+                  p->Publisher().Snapshot() == pubBefore &&
+                  afterRepoFail.ActiveCatalogPath == beforeRepoFail.ActiveCatalogPath &&
+                  afterRepoFail.ProtectionUnlocked == beforeRepoFail.ProtectionUnlocked &&
+                  afterRepoFail.IsDirty == beforeRepoFail.IsDirty &&
+                  afterRepoFail.CatalogEntries.size() == entriesBefore &&
+                  afterRepoFail.StatusStringId == "error.catalogSave" &&
+                  afterRepoFail.LastError.has_value() && !afterRepoFail.Notifications.empty() &&
+                  afterRepoFail.Notifications.back().Severity == NotificationSeverity::Error,
+              "CE repository failure preserves active/publisher/path/protection/dirty and records actionable error");
+        h.Catalogs.SaveFailure.reset();
+
+        // Publication failure after repository write via invalid rotation bypassing non-validating fake repo (CE-D3)
+        p->SetRotation(EulerDegrees{-5.0F, 0.0F, 0.0F});
+        const auto beforePubFail = h.StateView.Project(*p);
+        const auto pubSnapBefore = p->Publisher().Snapshot();
+        const int repoSavesBeforePubFail = static_cast<int>(h.Catalogs.SaveCalls.size());
+        const std::filesystem::path newUnpubPath = dir / "ce_unpub_as.bin";
+        const auto pubFailAs = p->SaveCatalogAs(newUnpubPath, false);
+        const auto afterPubFail = h.StateView.Project(*p);
+        Check(!pubFailAs.HasValue() && pubFailAs.Error().Code == ErrorCode::ValidationFailed &&
+                  pubFailAs.Error().Message.find("publication failed") != std::string::npos &&
+                  static_cast<int>(h.Catalogs.SaveCalls.size()) == repoSavesBeforePubFail + 1,
+              "CE publication failure after successful repository write returns ValidationFailed (pre-fix returns success)");
+        Check(afterPubFail.ActiveCatalog == beforePubFail.ActiveCatalog && p->Publisher().Snapshot() == pubSnapBefore,
+              "CE publication failure preserves active catalog pointer and publisher snapshot");
+        Check(afterPubFail.ActiveCatalogPath == beforePubFail.ActiveCatalogPath &&
+                  afterPubFail.ProtectionUnlocked == beforePubFail.ProtectionUnlocked &&
+                  afterPubFail.IsDirty == beforePubFail.IsDirty &&
+                  afterPubFail.CatalogEntries == beforePubFail.CatalogEntries,
+              "CE publication failure preserves path, temporary unlock, dirty flags and list cache");
+        Check(afterPubFail.StatusStringId == "error.catalogSave" &&
+                  afterPubFail.LastError.has_value() &&
+                  afterPubFail.LastError->Message.find("publication failed") != std::string::npos &&
+                  afterPubFail.LastError->Message.find("file") != std::string::npos,
+              "CE publication failure reports error.catalogSave and file-written/publication-failed diagnostic");
+
+        // Real-style validating repository failure on invalid rotation (Save active path, not fake non-validating store)
+        h.Catalogs.SaveFailure = Error{ErrorCode::InvalidField, "Rotation X invalid"};
+        const auto saveFail2 = p->SaveActiveCatalog(true);
+        h.Catalogs.SaveFailure.reset();
+        Check(!saveFail2.HasValue() && h.StateView.Project(*p).ActiveCatalog == pubSnapBefore &&
+                  h.StateView.Project(*p).ActiveCatalogPath == beforePubFail.ActiveCatalogPath,
+              "CE subsequent validating failure still preserves state and publisher");
+        (void)saveFail2;
+    }
+
     if (Failures != 0)
     {
         std::cerr << Failures << " of " << Checks << " PresenterTests checks failed\n";

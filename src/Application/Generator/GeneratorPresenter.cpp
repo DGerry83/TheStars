@@ -113,6 +113,7 @@ Result<None> GeneratorPresenter::NewProceduralSky()
     ExportProgressCurrent_ = 0;
     ExportProgressTotal_ = 0;
     IsDirty_ = false;
+    RotationDirty_ = false;
     CatalogState_ = ActiveCatalog_ != nullptr ? CatalogLoadState::Ready : CatalogLoadState::Empty;
     LastError_.reset();
     StatusStringId_ = "status.generationPending";
@@ -146,6 +147,7 @@ Result<None> GeneratorPresenter::LoadCatalog(const std::filesystem::path& path)
     ProtectionUnlocked_ = false;
     NewProceduralDraft_ = false;
     IsDirty_ = false;
+    RotationDirty_ = false;
     BaseRecipe_ = Recipe_;
     Generation_ = GenerationState::Idle;
     LastError_.reset();
@@ -195,21 +197,7 @@ Result<None> GeneratorPresenter::SaveActiveCatalog(bool overwrite)
         return Result<None>::Failure(error);
     }
 
-    StatusStringId_ = "status.savingCatalog";
-    auto saved = CatalogSaver_.Save(ActiveCatalogPath_, *ActiveCatalog_, overwrite);
-    if (!saved.HasValue())
-    {
-        Error error = saved.Error();
-        StatusStringId_ = "error.catalogSave";
-        RecordFailure(error, "error.catalogSave", "Failed to save catalog " + PathDisplay(ActiveCatalogPath_) + ": " + error.Message);
-        return Result<None>::Failure(std::move(error));
-    }
-
-    IsDirty_ = false;
-    LastError_.reset();
-    StatusStringId_ = "status.catalogSaved";
-    AddNotification("status.catalogSaved", "Catalog saved to " + PathDisplay(ActiveCatalogPath_) + ".", NotificationSeverity::Success);
-    return Result<None>::Success();
+    return SaveCatalogToPath(ActiveCatalogPath_, overwrite);
 }
 
 Result<None> GeneratorPresenter::SaveCatalogAs(const std::filesystem::path& path, bool overwrite)
@@ -231,8 +219,25 @@ Result<None> GeneratorPresenter::SaveCatalogAs(const std::filesystem::path& path
         return Result<None>::Failure(error);
     }
 
+    return SaveCatalogToPath(path, overwrite);
+}
+
+Catalog GeneratorPresenter::BuildSaveSnapshot() const
+{
+    CatalogMetadata metadata = ActiveCatalog_->Metadata();
+    metadata.Rotation = Rotation_;
+    if (ProtectionUnlocked_)
+    {
+        metadata.ReadOnly = false;
+    }
+    return Catalog(ActiveCatalog_->Id(), std::move(metadata), ActiveCatalog_->Stars(), ActiveCatalog_->RecipeVersion());
+}
+
+Result<None> GeneratorPresenter::SaveCatalogToPath(const std::filesystem::path& path, bool overwrite)
+{
     StatusStringId_ = "status.savingCatalog";
-    auto saved = CatalogSaver_.Save(path, *ActiveCatalog_, overwrite);
+    const Catalog toSave = BuildSaveSnapshot();
+    auto saved = CatalogSaver_.Save(path, toSave, overwrite);
     if (!saved.HasValue())
     {
         Error error = saved.Error();
@@ -241,8 +246,30 @@ Result<None> GeneratorPresenter::SaveCatalogAs(const std::filesystem::path& path
         return Result<None>::Failure(std::move(error));
     }
 
+    auto published = Publisher_->Publish(toSave);
+    if (!published.HasValue())
+    {
+        Error error = published.Error();
+        const std::string detail = std::move(error.Message);
+        error.Message = "Catalog file written to " + PathDisplay(path) + " but active snapshot publication failed: " + detail;
+        StatusStringId_ = "error.catalogSave";
+        RecordFailure(error, "error.catalogSave", error.Message);
+        return Result<None>::Failure(std::move(error));
+    }
+
+    const std::shared_ptr<const Catalog> savedSnapshot = published.Value();
+    ActiveCatalog_ = savedSnapshot;
     ActiveCatalogPath_ = path;
     IsDirty_ = false;
+    RotationDirty_ = false;
+    ProtectionUnlocked_ = false;
+    for (auto& entry : CatalogEntries_)
+    {
+        if (entry.Path == path)
+        {
+            entry.Metadata = savedSnapshot->Metadata();
+        }
+    }
     LastError_.reset();
     StatusStringId_ = "status.catalogSaved";
     AddNotification("status.catalogSaved", "Catalog saved to " + PathDisplay(path) + ".", NotificationSeverity::Success);
@@ -305,6 +332,7 @@ Result<None> GeneratorPresenter::DeleteActiveCatalog()
     CatalogState_ = CatalogLoadState::Empty;
     ProtectionUnlocked_ = false;
     IsDirty_ = false;
+    RotationDirty_ = false;
     LastError_.reset();
     StatusStringId_ = "status.noCatalog";
     AddNotification("", "Deleted catalog " + PathDisplay(path) + ".", NotificationSeverity::Info);
@@ -377,6 +405,7 @@ Result<None> GeneratorPresenter::SetGenerationSettings(const GenerationSettings&
 Result<None> GeneratorPresenter::SetRotation(EulerDegrees rotation)
 {
     Rotation_ = rotation;
+    RotationDirty_ = (ActiveCatalog_ != nullptr && rotation != ActiveCatalog_->Metadata().Rotation);
     return Result<None>::Success();
 }
 
@@ -573,6 +602,7 @@ void GeneratorPresenter::ApplyGenerationCompletion(
     NewProceduralDraft_ = false;
     ActiveCatalogPath_.clear();
     IsDirty_ = true;
+    RotationDirty_ = false;
     BaseRecipe_ = SubmittedRecipe_;
     Generation_ = RestingGenerationState();
     GenerationProgress_ = 1.0;
@@ -880,6 +910,7 @@ Result<None> GeneratorPresenter::RestoreSession(const std::filesystem::path& pat
     ProtectionUnlocked_ = false;
     NewProceduralDraft_ = false;
     IsDirty_ = false;
+    RotationDirty_ = false;
     LastError_.reset();
 
     if (restoredCatalog != nullptr)

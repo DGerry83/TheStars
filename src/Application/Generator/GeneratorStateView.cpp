@@ -32,7 +32,7 @@ GeneratorViewState GeneratorStateView::Project(const GeneratorPresenter& present
 
     view.ReadOnly = presenter.EffectiveReadOnly();
     view.ProtectionUnlocked = presenter.ProtectionUnlocked_;
-    view.IsDirty = presenter.IsDirty_;
+    view.IsDirty = presenter.IsDirty_ || presenter.RotationDirty_;
     view.GenerationPending = (presenter.Generation_ == GenerationState::Pending);
     view.RecipeValid = GenerationSettingsValidator::Validate(presenter.Recipe_).IsValid();
     view.RenderSettingsValid = RenderSettingsValidator::Validate(presenter.Render_).IsValid();
