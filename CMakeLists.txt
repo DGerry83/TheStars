@@ -44,7 +44,7 @@ set_target_properties(TheStarsInfrastructure PROPERTIES EXPORT_NAME Infrastructu
 target_compile_features(TheStarsInfrastructure PUBLIC cxx_std_20)
 target_link_libraries(TheStarsInfrastructure PUBLIC TheStarsCore TheStarsApplication)
 if(WIN32)
-    target_link_libraries(TheStarsInfrastructure PRIVATE windowscodecs ole32)
+    target_link_libraries(TheStarsInfrastructure PRIVATE windowscodecs ole32 TheStarsD3D11)
 endif()
 target_include_directories(
     TheStarsInfrastructure
