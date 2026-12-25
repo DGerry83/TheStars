@@ -163,6 +163,15 @@ print(f"Generator.ShellSmoke passed: smokeFrames=5 invalidCases=7 versionExact=1
         TIMEOUT 120
         PASS_REGULAR_EXPRESSION "Generator\\.ShellSmoke passed"
     )
+    add_test(
+        NAME Generator.FolderDialogSmoke
+        COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tests/FolderDialogSmoke.py" $<TARGET_FILE:TheStarsGenerator>
+    )
+    set_tests_properties(Generator.FolderDialogSmoke PROPERTIES
+        TIMEOUT 90
+        RUN_SERIAL TRUE
+        PASS_REGULAR_EXPRESSION "FolderDialogSmoke passed"
+    )
 endif()
 
 add_test(

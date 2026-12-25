@@ -237,7 +237,7 @@ Result<std::filesystem::path> Win32FileDialog::ChooseFolder(const std::string& t
     BROWSEINFOW info{};
     info.hwndOwner = Owner_;
     info.lpszTitle = titleWide.Value().empty() ? nullptr : titleWide.Value().c_str();
-    info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    info.ulFlags = BIF_RETURNONLYFSDIRS;
 
     const PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&info);
     if (pidl == nullptr)
