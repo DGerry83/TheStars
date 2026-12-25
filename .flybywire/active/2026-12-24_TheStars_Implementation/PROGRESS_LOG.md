@@ -23,7 +23,8 @@
 | C16 | Done | Blackbody/colorizer/stellar population modules; 8604 focused checks; IMP-C16 | Debug/Release CTest 12/12; golden cross-process/config identical; Python blackbody parity and Core audit passed | G3: PASS; G6: PASS | Direct red-giant frequency and deterministic stellar properties ready for C17 |
 | C17 | Done | Public ProceduralCatalogGenerator, generator source, 461805-check tests; IMP-C17 | Debug/Release CTest 13/13; golden cross-process/config identical; default 50k valid; Release ~170ms local; Core audit clean | G3: PASS; G6: PASS | Complete deterministic CPU catalog generation; C18 recipe/CLI integration remains |
 | C18 | Done | Recipe repository/use cases, JSON schema/defaults, pinned dependency, TheStarsGenerate CLI, tests/docs; IMP-C18 | Debug/Release/offline CTest 16/16; 832 JSON + 18 use-case checks; default CLI 50k/128 heroes; deterministic SHA-256 `5254272d...aca81c47d`; install/external consumer passed | G3: PASS; G6: PASS | M5 complete; procedural user-test checkpoint ready |
-| C19-C41 | Pending | - | - | - | Resume renderer milestones after user testing/direction |
+| C19 | Done | Public D3D11 contracts, concrete independent target, resource factory, initial renderer lifetime, WARP tests; IMP-C19 | Debug/Release CTest 17/17; 368 resource checks; refcount/rollback stable; install/external consumer passed | G3: PASS; G6: PASS | Public renderer lifecycle established; C20/C21 shader/render implementation next |
+| C20-C41 | Pending | - | - | - | Continue through C22 renderer validation without user input |
 
 ### Blockers
 

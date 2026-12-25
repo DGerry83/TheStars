@@ -37,6 +37,7 @@ if(MSVC)
 endif()
 
 file(GLOB_RECURSE THESTARS_INFRASTRUCTURE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/Infrastructure/*.cpp")
+list(FILTER THESTARS_INFRASTRUCTURE_SOURCES EXCLUDE REGEX "/Rendering/D3D11/")
 add_library(TheStarsInfrastructure STATIC ${THESTARS_INFRASTRUCTURE_SOURCES})
 add_library(TheStars::Infrastructure ALIAS TheStarsInfrastructure)
 set_target_properties(TheStarsInfrastructure PROPERTIES EXPORT_NAME Infrastructure)
@@ -54,16 +55,23 @@ if(MSVC)
 endif()
 
 if(WIN32)
-    add_library(TheStarsD3D11 INTERFACE)
+    file(GLOB_RECURSE THESTARS_D3D11_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/Infrastructure/Rendering/D3D11/*.cpp")
+    add_library(TheStarsD3D11 STATIC ${THESTARS_D3D11_SOURCES})
     add_library(TheStars::D3D11 ALIAS TheStarsD3D11)
     set_target_properties(TheStarsD3D11 PROPERTIES EXPORT_NAME D3D11)
-    target_link_libraries(TheStarsD3D11 INTERFACE TheStarsCore d3d11)
+    target_compile_features(TheStarsD3D11 PUBLIC cxx_std_20)
+    target_link_libraries(TheStarsD3D11 PUBLIC TheStarsCore d3d11 dxgi)
     target_include_directories(
         TheStarsD3D11
-        INTERFACE
+        PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
             $<INSTALL_INTERFACE:include>
+        PRIVATE
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
     )
+    if(MSVC)
+        target_compile_options(TheStarsD3D11 PRIVATE /W4 /permissive- /EHsc)
+    endif()
 
     add_executable(TheStarsGenerator
         src/main.cpp
