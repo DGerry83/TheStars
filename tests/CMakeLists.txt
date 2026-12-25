@@ -6,6 +6,9 @@ find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
 if(TARGET TheStarsGenerator)
     set(THESTARS_SHELL_SMOKE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/generator_shell_smoke.py")
     file(GENERATE OUTPUT "${THESTARS_SHELL_SMOKE_SCRIPT}" CONTENT [==[
+import json
+import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,25 +17,103 @@ from pathlib import Path
 exe = sys.argv[1]
 expected_smoke = (
     "smoke frames=5 clientWidth=1600 clientHeight=900 minClientWidth=1024 "
-    "minClientHeight=640 resizeVerified=1 blackVerified=1\n"
+    "minClientHeight=640 resizeVerified=1 skyVisible=1 stars=109400 uiVerified=1 sessionVerified=1\n"
 )
 
 
-def run(args):
-    result = subprocess.run([exe, *args], cwd=str(work), capture_output=True, text=True, timeout=30)
-    leftovers = list(work.iterdir())
-    if leftovers:
-        raise SystemExit(f"CWD side effects after {args}: {[str(p) for p in leftovers]}")
-    return result
+with tempfile.TemporaryDirectory(prefix="thestars_c34_shell_") as temp_root:
+    work = Path(temp_root) / "cwd"
+    work.mkdir()
+    appdata_root = Path(temp_root) / "appdata"
+    bmp_path = Path(temp_root) / "preview.bmp"
+    env_base = dict(os.environ)
+    env_base["APPDATA"] = str(appdata_root)
+    env_base["THESTARS_SMOKE_APPDATA_DIR"] = str(appdata_root)
 
+    def run(args, extra_env=None):
+        env = dict(env_base)
+        if extra_env:
+            env.update(extra_env)
+        result = subprocess.run(
+            [exe, *args], cwd=str(work), env=env, capture_output=True, text=True, timeout=45
+        )
+        leftovers = list(work.iterdir())
+        if leftovers:
+            raise SystemExit(f"CWD side effects after {args}: {[str(p) for p in leftovers]}")
+        return result
 
-with tempfile.TemporaryDirectory(prefix="thestars_c29_shell_") as temp_root:
-    work = Path(temp_root)
-
-    smoke = run(["--smoke"])
-    if smoke.returncode != 0 or smoke.stdout != expected_smoke or smoke.stderr != "":
+    metrics_path = Path(temp_root) / "review_metrics.json"
+    smoke1 = run(["--smoke"], {
+        "THESTARS_PREVIEW_BMP_PATH": str(bmp_path),
+        "THESTARS_SMOKE_METRICS_PATH": str(metrics_path),
+    })
+    if smoke1.returncode != 0 or smoke1.stdout != expected_smoke or smoke1.stderr != "":
         raise SystemExit(
-            f"--smoke failed: rc={smoke.returncode} stdout={smoke.stdout!r} stderr={smoke.stderr!r}"
+            f"pass1 --smoke failed: rc={smoke1.returncode} stdout={smoke1.stdout!r} stderr={smoke1.stderr!r}"
+        )
+    if not metrics_path.exists():
+        raise SystemExit("review self-check metrics file was not written")
+    review_metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+    expected_zero_fields = ("rotationFrameUploadsAdded", "requestedMismatchBytes")
+    expected_one_fields = (
+        "tempExportUploads",
+        "exportRestoreUploads",
+        "rendererRestoredBitExact",
+        "postExportFrameWithoutReupload",
+        "exportOverwriteConfirmRestored",
+        "unsavedDialogCallsBeforeConfirm",
+        "unsavedDialogCallsAfterConfirm",
+        "unsavedBytesUnchangedBeforeConfirm",
+        "unsavedPendingKindCatalogPath",
+        "unsavedOverwrittenAfterConfirm",
+        "unsavedCancelPreservedPriorBytes",
+        "unsavedNativeDialogCancelClean",
+        "postChecksStateRestored",
+    )
+    for field_name in expected_zero_fields:
+        if review_metrics.get(field_name) != 0:
+            raise SystemExit(f"review metric {field_name}={review_metrics.get(field_name)} expected 0")
+    for field_name in expected_one_fields:
+        if review_metrics.get(field_name) != 1:
+            raise SystemExit(f"review metric {field_name}={review_metrics.get(field_name)} expected 1")
+    if not (isinstance(review_metrics.get("bakedMismatchBytes"), int) and review_metrics["bakedMismatchBytes"] > 0):
+        raise SystemExit(f"review metric bakedMismatchBytes must be > 0: {review_metrics}")
+
+    if not bmp_path.exists():
+        raise SystemExit("preview BMP was not written")
+    bmp_data = bmp_path.read_bytes()
+    if len(bmp_data) < 54 or bmp_data[:2] != b"BM":
+        raise SystemExit("preview BMP signature/size invalid")
+    file_size, = struct.unpack_from("<I", bmp_data, 2)
+    data_offset, = struct.unpack_from("<I", bmp_data, 10)
+    width, = struct.unpack_from("<i", bmp_data, 18)
+    height, = struct.unpack_from("<i", bmp_data, 22)
+    bpp, = struct.unpack_from("<H", bmp_data, 28)
+    if file_size != len(bmp_data) or data_offset != 54 or width != 1600 or height != -900 or bpp != 32:
+        raise SystemExit(f"preview BMP header mismatch: size={file_size}/{len(bmp_data)} width={width} height={height} bpp={bpp}")
+    pixels = bmp_data[data_offset:]
+    non_black = sum(
+        1 for i in range(0, len(pixels), 4)
+        if pixels[i] != 0 or pixels[i + 1] != 0 or pixels[i + 2] != 0
+    )
+    if non_black <= 0 or non_black >= (width * -height):
+        raise SystemExit(f"preview BMP non-black count out of range: {non_black}")
+
+    settings_file = appdata_root / "TheStars" / "settings.json"
+    session_file = appdata_root / "TheStars" / "session.json"
+    if not settings_file.exists() or not session_file.exists():
+        raise SystemExit("settings.json or session.json missing after pass1")
+    settings_doc = json.loads(settings_file.read_text(encoding="utf-8"))
+    session_doc = json.loads(session_file.read_text(encoding="utf-8"))
+    if settings_doc.get("schemaVersion") != 1 or settings_doc.get("export.faceSize") != 512:
+        raise SystemExit(f"saved settings JSON unexpected: {settings_doc.get('export.faceSize')}")
+    if session_doc.get("schemaVersion") != 1 or session_doc.get("camera", {}).get("yawDegrees") != 23.5:
+        raise SystemExit(f"saved session JSON unexpected camera: {session_doc.get('camera')}")
+
+    smoke2 = run(["--smoke"])
+    if smoke2.returncode != 0 or smoke2.stdout != expected_smoke or smoke2.stderr != "":
+        raise SystemExit(
+            f"pass2 --smoke failed: rc={smoke2.returncode} stdout={smoke2.stdout!r} stderr={smoke2.stderr!r}"
         )
 
     version = run(["--version"])
@@ -57,14 +138,14 @@ with tempfile.TemporaryDirectory(prefix="thestars_c29_shell_") as temp_root:
                 f"invalid args {args} mismatch: rc={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}"
             )
 
-print("Generator.ShellSmoke passed: smokeFrames=5 invalidCases=7 versionExact=1 cwdClean=1")
+print(f"Generator.ShellSmoke passed: smokeFrames=5 invalidCases=7 versionExact=1 cwdClean=1 sessionPasses=2 bmpNonBlack={non_black}")
 ]==])
     add_test(
         NAME Generator.ShellSmoke
         COMMAND ${Python3_EXECUTABLE} "${THESTARS_SHELL_SMOKE_SCRIPT}" $<TARGET_FILE:TheStarsGenerator>
     )
     set_tests_properties(Generator.ShellSmoke PROPERTIES
-        TIMEOUT 60
+        TIMEOUT 120
         PASS_REGULAR_EXPRESSION "Generator\\.ShellSmoke passed"
     )
 endif()
@@ -98,6 +179,16 @@ foreach(test_source IN LISTS INFRASTRUCTURE_TEST_SOURCES)
         target_sources("${test_name}" PRIVATE "${PROJECT_SOURCE_DIR}/src/Infrastructure/Generator/Win32InputRouter.cpp")
         target_link_libraries("${test_name}" PRIVATE TheStars::Core TheStarsImGui user32)
         target_include_directories("${test_name}" PRIVATE "${PROJECT_SOURCE_DIR}/src")
+        target_compile_definitions("${test_name}" PRIVATE _WIN32_WINNT=0x0A00)
+    elseif(test_name STREQUAL "GeneratorViewTests" AND TARGET TheStarsImGui)
+        target_sources("${test_name}" PRIVATE
+            "${PROJECT_SOURCE_DIR}/src/Infrastructure/Generator/ImGuiGeneratorView.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Infrastructure/Generator/ImGuiStyle.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Infrastructure/Generator/UiStrings.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Infrastructure/Generator/Win32FileDialog.cpp"
+        )
+        target_link_libraries("${test_name}" PRIVATE TheStars::Application TheStars::Core TheStarsImGui user32 comdlg32 shell32 ole32)
+        target_include_directories("${test_name}" PRIVATE "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>")
         target_compile_definitions("${test_name}" PRIVATE _WIN32_WINNT=0x0A00)
     elseif(test_name MATCHES "^D3D11.*Tests$" AND TARGET TheStars::D3D11)
         target_link_libraries("${test_name}" PRIVATE TheStars::D3D11 TheStars::Core)

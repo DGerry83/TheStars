@@ -83,6 +83,11 @@ bool Win32InputRouter::UiVisible() const noexcept
     return UiVisible_;
 }
 
+void Win32InputRouter::SetUiVisible(bool visible) noexcept
+{
+    UiVisible_ = visible;
+}
+
 bool Win32InputRouter::IsMouseCaptured() const noexcept
 {
     return RmbCaptured_;

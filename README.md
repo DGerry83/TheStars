@@ -6,7 +6,7 @@ The repository also contains catalog conversion tools and TheStars Generator, a 
 
 ## Current Status
 
-Implementation is in progress. The generator executable supports `--version`; canonical catalog/settings contracts, native STRC I/O, the HYG conversion and validation Python CLIs, and the bundled `RealSky.bin` asset are implemented and tested. The remaining milestones are defined in the approved planning artifacts.
+Implementation is in progress. TheStars Generator now launches an interactive DPI-aware Win32/D3D11/Dear ImGui window with a real-sky starfield, menu, settings/export/performance tabs, viewport navigation, catalog actions, synchronous generation/export, and versioned settings/session persistence. Canonical catalog/settings contracts, native STRC I/O, the HYG conversion and validation Python CLIs, and the bundled `RealSky.bin` asset are implemented and tested.
 
 - [Approved design specification](.flybywire/finished/2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md)
 - [Planning worksheet](.flybywire/finished/2026-12-24_NewProject_TheStars/PLANNING_WORKSHEET.md)
@@ -54,6 +54,34 @@ Expected output:
 ```text
 TheStars Generator 0.1.0
 ```
+
+## TheStars Generator Usage
+
+Run `TheStarsGenerator` from the build directory or from an installed package `bin/` directory:
+
+```text
+TheStarsGenerator              # opens interactive window (default client 1600x900, minimum 1024x640)
+TheStarsGenerator --version    # prints exact "TheStars Generator 0.1.0" and exits 0
+TheStarsGenerator --smoke      # runs fixed verification frames on the bundled real sky and exits 0
+```
+
+- `--version` does not open a window or initialize COM. Invalid arguments exit with status `2` and print usage on stderr. Interactive windowed startup failure or clean-exit persistence failure exits with status `1` and a diagnostic on stderr.
+- Startup loads `settings.json` and `session.json` from `%APPDATA%/TheStars/` (version schema `1`) and restores the saved catalog when present. Missing or invalid settings/session fall back to defaults and the bundled `assets/catalogs/RealSky.bin` (`109,400` stars, catalog rotation `(290, 0, 23.33)`). Clean exit atomically saves both files; files are never written to the current working directory.
+- Layout: 28 px top menu bar, 24 px bottom status bar, full remaining viewport (always rendering the active sky — there is no starfield enable toggle), and an opaque right settings panel defaulting to `380 px` (resizable `320–520 px`) with `Starfield`, `Export`, and `Performance` tabs. Starfield sections run in order: Star Catalog, Rendering (including catalog rotation), Main Generation, Advanced Generation.
+- Export defaults to `Documents/TheStars/Exports` when no folder is saved. Export and Save overwrite prompts use confirmation dialogs; destructive Delete and Read-Only Unlock require confirmation and cannot target the bundled `RealSky.bin`.
+- `--smoke` never writes the real user `%APPDATA%`: it uses an isolated temporary app-data root unless `THESTARS_SMOKE_APPDATA_DIR` is set (treated as the app-data base containing `TheStars/`). Setting `THESTARS_PREVIEW_BMP_PATH` during `--smoke` writes a top-down 32-bit BMP of the rendered real sky and UI to that explicit path. Tests always set these paths to isolated temporary directories.
+
+| Input | Action |
+|---|---|
+| Right mouse drag over viewport | Look (yaw/pitch); respects panel-aware bounds and ImGui mouse capture |
+| Mouse wheel over viewport | Vertical FOV in `20–100°` |
+| Esc | Release mouse capture |
+| Home | Reset camera orientation and FOV |
+| F1 | Show/hide settings panel and status bar (top menu bar remains available) |
+| Ctrl+O | Load catalog dialog (quiet on Cancel) |
+| Ctrl+S | Save active catalog (with overwrite confirmation when needed) |
+
+Dear ImGui `WantCaptureMouse` / `WantCaptureKeyboard` / `WantTextInput` suppress viewport actions while interacting with widgets or text fields. Catalog uploads occur only when the active catalog snapshot changes; export uses the same public `D3D11Renderer` face pipeline. GPU timings and worker-backed generation are later milestones (C35–C37), so GPU timing numbers are not claimed yet.
 
 ## Catalog Conversion and Validation Quick Start
 
@@ -158,7 +186,7 @@ ctest --preset windows-msvc-release
 
 ## Dependencies
 
-Core has no third-party dependencies. Infrastructure JSON persistence uses nlohmann/json `v3.12.0` pinned to immutable commit `55f93686c01528224f448c19128836e7df245f72` via FetchContent (header-only source population linked privately to Infrastructure; Core, Application, D3D11, and exported package targets never expose it). The generator will use Dear ImGui `v1.93.1`. Versions and pins are recorded in `cmake/dependencies.cmake`; offline source overrides (`FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON`, `FETCHCONTENT_FULLY_DISCONNECTED`) are described above.
+Core has no third-party dependencies. Infrastructure JSON persistence uses nlohmann/json `v3.12.0` pinned to immutable commit `55f93686c01528224f448c19128836e7df245f72` via FetchContent (header-only source population linked privately to Infrastructure; Core, Application, D3D11, and exported package targets never expose it). The generator uses Dear ImGui `v1.93.1` pinned to immutable commit `1ddd7ee13d12cf2663ca175141e38398fab39711` privately on `TheStarsGenerator` only (with build-time `fxc`-compiled precompiled ImGui DX11 shader blobs, so no runtime shader compiler is required). Versions and pins are recorded in `cmake/dependencies.cmake`; offline source overrides (`FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON`, `FETCHCONTENT_SOURCE_DIR_IMGUI`, `FETCHCONTENT_FULLY_DISCONNECTED`) are supported. An isolated offline build uses `-DFETCHCONTENT_SOURCE_DIR_IMGUI=<local-imgui-checkout> -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=<local-nlohmann-checkout> -DFETCHCONTENT_FULLY_DISCONNECTED=ON`.
 
 ## Licensing
 

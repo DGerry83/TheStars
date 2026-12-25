@@ -91,13 +91,18 @@ if(WIN32)
         ${THESTARS_GENERATOR_INFRASTRUCTURE_SOURCES}
     )
     target_compile_features(TheStarsGenerator PRIVATE cxx_std_20)
-    target_link_libraries(TheStarsGenerator PRIVATE TheStarsApplication TheStarsD3D11 TheStarsImGui ole32)
+    target_link_libraries(TheStarsGenerator PRIVATE TheStarsApplication TheStarsInfrastructure TheStarsD3D11 TheStarsImGui ole32 comdlg32 shell32 windowscodecs)
     target_include_directories(
         TheStarsGenerator
         PRIVATE
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
     )
-    target_compile_definitions(TheStarsGenerator PRIVATE _WIN32_WINNT=0x0A00)
+    target_compile_definitions(
+        TheStarsGenerator
+        PRIVATE
+            _WIN32_WINNT=0x0A00
+            THESTARS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
     if(MSVC)
         target_compile_options(TheStarsGenerator PRIVATE /W4 /permissive- /EHsc)
     endif()

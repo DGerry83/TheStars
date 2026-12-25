@@ -606,10 +606,11 @@ void Win32Window::BeginFrame()
         return;
     }
 
+    bool frameTargetReady = true;
     if (const auto resizeResult = Impl_->ApplyPendingResize(); !resizeResult.HasValue())
     {
         Impl_->FrameError = resizeResult.Error();
-        return;
+        frameTargetReady = false;
     }
 
     ImGui::SetCurrentContext(Impl_->GuiContext);
@@ -618,19 +619,22 @@ void Win32Window::BeginFrame()
     ImGui::NewFrame();
     Impl_->FrameInProgress = true;
 
-    ID3D11RenderTargetView* rtvs[] = {Impl_->Rtv.Get()};
-    Impl_->ImmediateContext->OMSetRenderTargets(1, rtvs, nullptr);
-    const float clearColor[4] = {0.0F, 0.0F, 0.0F, 1.0F};
-    Impl_->ImmediateContext->ClearRenderTargetView(Impl_->Rtv.Get(), clearColor);
+    if (frameTargetReady && Impl_->Rtv != nullptr)
+    {
+        ID3D11RenderTargetView* rtvs[] = {Impl_->Rtv.Get()};
+        Impl_->ImmediateContext->OMSetRenderTargets(1, rtvs, nullptr);
+        const float clearColor[4] = {0.0F, 0.0F, 0.0F, 1.0F};
+        Impl_->ImmediateContext->ClearRenderTargetView(Impl_->Rtv.Get(), clearColor);
 
-    const D3D11_VIEWPORT viewport{
-        0.0F,
-        0.0F,
-        static_cast<float>(Impl_->ClientWidth),
-        static_cast<float>(Impl_->ClientHeight),
-        0.0F,
-        1.0F};
-    Impl_->ImmediateContext->RSSetViewports(1, &viewport);
+        const D3D11_VIEWPORT viewport{
+            0.0F,
+            0.0F,
+            static_cast<float>(Impl_->ClientWidth),
+            static_cast<float>(Impl_->ClientHeight),
+            0.0F,
+            1.0F};
+        Impl_->ImmediateContext->RSSetViewports(1, &viewport);
+    }
 }
 
 Result<None> Win32Window::EndFrame(bool vsync)

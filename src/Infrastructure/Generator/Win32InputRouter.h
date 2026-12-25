@@ -56,6 +56,7 @@ public:
     void ResetCamera() noexcept;
 
     bool UiVisible() const noexcept;
+    void SetUiVisible(bool visible) noexcept;
     bool IsMouseCaptured() const noexcept;
 
     ViewportBounds Bounds() const noexcept;
