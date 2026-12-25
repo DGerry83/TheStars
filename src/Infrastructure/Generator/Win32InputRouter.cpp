@@ -379,10 +379,11 @@ void Win32InputRouter::ApplyLookDelta(std::int32_t dx, std::int32_t dy) noexcept
 void Win32InputRouter::ApplyWheelDelta(std::int32_t wheelDelta) noexcept
 {
     const float notches = static_cast<float>(wheelDelta) / kWheelNotchDelta;
-    CameraState_.VerticalFovDegrees = std::clamp(
-        CameraState_.VerticalFovDegrees - notches * kWheelFovDegreesPerNotch,
-        kMinVerticalFovDegrees,
-        kMaxVerticalFovDegrees);
+    const float fov = CameraState_.VerticalFovDegrees;
+    const float nextFov = (notches > 0.0F)
+        ? fov * std::pow(kWheelFovScalePerNotch, notches)
+        : (notches < 0.0F ? fov / std::pow(kWheelFovScalePerNotch, -notches) : fov);
+    CameraState_.VerticalFovDegrees = std::clamp(nextFov, kMinVerticalFovDegrees, kMaxVerticalFovDegrees);
 }
 
 void Win32InputRouter::ReleaseOwnedCapture() noexcept

@@ -145,6 +145,7 @@ int main()
                   sessionDefaults.ViewportCamera.VerticalFovDegrees == 60.0F && sessionDefaults.ViewportCamera.YawDegrees == 0.0F &&
                   sessionDefaults.ViewportCamera.PitchDegrees == 0.0F && sessionDefaults.ActiveCatalogPath.empty() &&
                   sessionDefaults.Rotation.X == 0.0F && sessionDefaults.Render.Exposure == 3.0F &&
+                  sessionDefaults.Render.SizeMode == StarSizeMode::Legacy && sessionDefaults.Render.LegacyPixelSigma == 0.5F &&
                   sessionDefaults.Recipe == GenerationRecipe{},
               "SessionState default values match approved defaults");
 
@@ -278,12 +279,24 @@ int main()
         const std::size_t savesBeforeInvalid = repo.SaveCalls.size();
 
         repo.ValueToReturn = custom;
-        repo.ValueToReturn.ViewportCamera.VerticalFovDegrees = 15.0F;
+        repo.ValueToReturn.ViewportCamera.VerticalFovDegrees = 0.5F;
         auto badFov = loader.Load(sessionPath);
         Check(!badFov.HasValue() && badFov.Error().Code == ErrorCode::InvalidSettings &&
                   badFov.Error().Field == std::optional<std::string>{"camera.verticalFov"},
-              "SessionLoader revalidates camera FOV 20-100 via C06");
+              "SessionLoader revalidates camera FOV 1-100 via C06");
         Check(SessionStateValidator::Validate(custom).IsValid(), "Invalid session Load never mutates input source state");
+
+        repo.ValueToReturn = custom;
+        repo.ValueToReturn.ViewportCamera.VerticalFovDegrees = 1.0F;
+        auto loadOneDeg = loader.Load(sessionPath);
+        Check(loadOneDeg.HasValue() && loadOneDeg.Value().ViewportCamera.VerticalFovDegrees == 1.0F,
+              "SessionLoader accepts and restores FOV 1 degree minimum");
+        SessionState angularSaved = custom;
+        angularSaved.Render.SizeMode = StarSizeMode::Angular;
+        angularSaved.Render.LegacyPixelSigma = 0.5F;
+        angularSaved.ViewportCamera.VerticalFovDegrees = 25.0F;
+        Check(SessionStateValidator::Validate(angularSaved).IsValid(),
+              "Previously valid Angular render mode and interior FOV remain valid without migration");
 
         repo.ValueToReturn = custom;
         repo.ValueToReturn.Render.Exposure = 99.0F;

@@ -1800,6 +1800,76 @@ int main()
         settings.LegacyPixelSigma = 2.0F;
     }
 
+    // Fresh default Legacy 0.5 px point-source sigma is FOV-independent across 60/20/1 degrees on CPU and GPU.
+    {
+        Check(RenderSettings{}.SizeMode == StarSizeMode::Legacy && RenderSettings{}.LegacyPixelSigma == 0.5F,
+              "RenderSettings default is Legacy with 0.5 px sigma");
+        RenderSettings defaultLegacy = BaseSettings();
+        defaultLegacy.SizeMode = StarSizeMode::Legacy;
+        defaultLegacy.LegacyPixelSigma = 0.5F;
+
+        Check(renderer->SetCatalog(singleCenter).HasValue(), "Legacy FOV sweep set singleCenter star");
+        std::vector<float> refPixels;
+        const float degFovs[3] = {60.0F, 20.0F, 1.0F};
+        bool allCpuSigmaHalf = true;
+        bool allGpuEqual60 = true;
+        bool allFinitePositive = true;
+        double minRms = 10.0;
+        double maxRms = 0.0;
+        const double degToRad = 3.14159265358979323846 / 180.0;
+        for (int i = 0; i < 3; ++i)
+        {
+            Camera cam = defaultCam;
+            cam.VerticalFovRadians = static_cast<float>(static_cast<double>(degFovs[i]) * degToRad);
+            const auto proj = ProjectStar(Vector3{0.0F, 0.0F, 1.0F}, cam, defaultLegacy, 128, 128);
+            allCpuSigmaHalf = allCpuSigmaHalf && proj.IsVisible &&
+                std::fabs(proj.SigmaPixels - 0.5F) < 1e-6F;
+
+            ClearTarget(context.Get(), rt, bg);
+            const bool rendered = renderer->Render(cam, defaultLegacy, target).HasValue();
+            std::vector<float> pxNow;
+            const bool readOk = rendered && ReadTargetPixels(context.Get(), rt, pxNow);
+            allFinitePositive = allFinitePositive && readOk;
+            if (readOk)
+            {
+                const Moments m = ComputeMoments(pxNow, 128, 128, bg, true);
+                const double rms = std::sqrt(m.VarianceX);
+                minRms = (rms < minRms) ? rms : minRms;
+                maxRms = (rms > maxRms) ? rms : maxRms;
+                allFinitePositive = allFinitePositive && std::isfinite(rms) && m.SumR > 0.0;
+                if (i == 0) refPixels = pxNow;
+                else allGpuEqual60 = allGpuEqual60 && (pxNow == refPixels);
+            }
+        }
+        Check(allCpuSigmaHalf, "CPU ProjectStar default Legacy sigma is 0.5 px at 60, 20, and 1 degree FOV");
+        Check(allGpuEqual60 && allFinitePositive, "WARP GPU Legacy 0.5 px render is bit-identical across 60/20/1 deg FOV with positive finite flux");
+        Check(minRms >= 0.40 && maxRms <= 0.62, "WARP GPU Legacy discrete RMS stays within discrete-sampling bound of 0.5 px");
+        std::cout << "legacyPointSourceSigmaSweep cpuSigma=0.5 fovDeg=60,20,1 rmsMin=" << minRms << " rmsMax=" << maxRms
+                  << " gpuIdenticalAcrossFov=" << (allGpuEqual60 ? 1 : 0) << '\n';
+
+        Camera subDegreeCam = defaultCam;
+        subDegreeCam.VerticalFovRadians = static_cast<float>(0.25 * degToRad);
+        Check(ProjectStar(Vector3{0.0F, 0.0F, 1.0F}, subDegreeCam, defaultLegacy, 128, 128).IsVisible &&
+                  ProjectStar(Vector3{0.0F, 0.0F, 1.0F}, subDegreeCam, defaultLegacy, 128, 128).SigmaPixels == 0.5F,
+              "Core Camera projection still supports FOV below 1 degree in (0, pi)");
+
+        Camera oneDegCam = defaultCam;
+        oneDegCam.VerticalFovRadians = static_cast<float>(degToRad);
+        RenderSettings angularOneDeg = defaultLegacy;
+        angularOneDeg.SizeMode = StarSizeMode::Angular;
+        angularOneDeg.AngularSigma = 1.0F;
+        ClearTarget(context.Get(), rt, bg);
+        Check(renderer->Render(oneDegCam, angularOneDeg, target).HasValue(), "Angular render at 1 deg FOV succeeds");
+        std::vector<float> angOnePixels;
+        Check(ReadTargetPixels(context.Get(), rt, angOnePixels), "Angular 1 deg readback succeeds");
+        const double angRms = std::sqrt(ComputeMoments(angOnePixels, 128, 128, bg, true).VarianceX);
+        Check(angOnePixels != refPixels && angRms > 1.5, "Angular sizing remains available and broadens at 1 degree FOV unlike Legacy");
+        std::cout << "angularAtOneDegRmsSigma=" << angRms << '\n';
+
+        settings = BaseSettings();
+        settings.LegacyPixelSigma = 2.0F;
+    }
+
     // Angular tangent sizing on GPU (FOV=1.2 rad separates tangent from linear by ~14%).
     {
         RenderTargetFixture rtLarge;

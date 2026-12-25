@@ -167,7 +167,7 @@ constexpr std::array<SettingDescriptor, 44> kSettingDescriptors{{
     MakeFloat("generation.bulgeNoiseStrength", 0.0, 0.0, 1.0, "", true, "generation.bulgeNoiseStrength"),
 
     MakeFloat("render.exposure", 3.0, -2.0, 8.0, "EV", false, "render.exposure"),
-    MakeEnum("render.starSizeMode", static_cast<double>(StarSizeMode::Angular), 0.0, 1.0, "", "render.starSizeMode", {0, 1}),
+    MakeEnum("render.starSizeMode", static_cast<double>(StarSizeMode::Legacy), 0.0, 1.0, "", "render.starSizeMode", {0, 1}),
     MakeFloat("render.angularSigma", 1.0, 1.0, 2.0, "arcmin", false, "render.starSoftness"),
     MakeFloat("render.legacyPixelSigma", 0.5, 0.5, 4.0, "px", false, "render.starSoftness"),
     MakeFloat("render.bloomThreshold", 0.08, 0.0, 0.1, 8.0, 0.0, 10.0, "linear", false, "render.bloomThreshold"),
@@ -188,7 +188,7 @@ constexpr std::array<SettingDescriptor, 44> kSettingDescriptors{{
     MakeBoolean("performance.gpuTimings", true, "performance.gpuTimings"),
     MakeBoolean("application.vsync", true, "settings.vsync"),
     MakeEnum("application.uiScale", 100.0, 100.0, 200.0, "", "settings.uiScale", {100, 125, 150, 200}),
-    MakeFloat("camera.verticalFov", 60.0, 20.0, 100.0, "deg", false, "")
+    MakeFloat("camera.verticalFov", 60.0, 1.0, 100.0, "deg", false, "")
 }};
 
 static_assert(kSettingDescriptors.size() == 44);

@@ -16,8 +16,8 @@ class Win32InputRouter final
 {
 public:
     static constexpr float kLookDegreesPerPixel = 0.125F;
-    static constexpr float kWheelFovDegreesPerNotch = 2.0F;
-    static constexpr float kMinVerticalFovDegrees = 20.0F;
+    static constexpr float kWheelFovScalePerNotch = 0.95F;
+    static constexpr float kMinVerticalFovDegrees = 1.0F;
     static constexpr float kMaxVerticalFovDegrees = 100.0F;
     static constexpr float kMinPitchDegrees = -89.0F;
     static constexpr float kMaxPitchDegrees = 89.0F;

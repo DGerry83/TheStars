@@ -267,12 +267,12 @@ void TestBoundsAndResize()
     const float fovBefore = router.CameraState().VerticalFovDegrees;
     Check(router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, 120), MakePointLParam(150, 100), kNoCapture) == 1,
           "wheel inside bounds consumed");
-    Check(Near(router.CameraState().VerticalFovDegrees, fovBefore - 2.0F), "wheel inside bounds changes FOV");
+    Check(Near(router.CameraState().VerticalFovDegrees, fovBefore * Win32InputRouter::kWheelFovScalePerNotch), "wheel inside bounds scales FOV by 0.95");
     Check(router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, 120), MakePointLParam(50, 100), kNoCapture) == 0,
           "wheel outside left bounds ignored");
     Check(router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, 120), MakePointLParam(300, 100), kNoCapture) == 0,
           "wheel on right exclusive edge ignored");
-    Check(Near(router.CameraState().VerticalFovDegrees, fovBefore - 2.0F), "outside wheel leaves FOV unchanged");
+    Check(Near(router.CameraState().VerticalFovDegrees, fovBefore * Win32InputRouter::kWheelFovScalePerNotch), "outside wheel leaves FOV unchanged");
 
     router.SetViewportBounds(ViewportBounds{100, 50, 100, 200});
     router.HandleMessage(WM_RBUTTONDOWN, MK_RBUTTON, MakePointLParam(100, 100), kNoCapture);
@@ -383,25 +383,30 @@ void TestWheelClampsAndCameraLimits()
     router.SetViewportBounds(ViewportBounds{0, 0, 1600, 900});
 
     router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-120)), MakePointLParam(10, 10), kNoCapture);
-    Check(Near(router.CameraState().VerticalFovDegrees, 62.0F), "wheel down increases FOV to 62");
+    Check(Near(router.CameraState().VerticalFovDegrees, 60.0F / 0.95F), "wheel down one notch divides FOV by 0.95");
     router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, 120), MakePointLParam(10, 10), kNoCapture);
-    Check(Near(router.CameraState().VerticalFovDegrees, 60.0F), "wheel up decreases FOV back to 60");
+    Check(Near(router.CameraState().VerticalFovDegrees, 60.0F), "wheel up one notch multiplies FOV by 0.95 back to 60");
 
-    for (int i = 0; i < 60; ++i)
+    router.SetCameraState(ViewportCameraState{0.0F, 0.0F, 60.0F});
+    router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, 120), MakePointLParam(10, 10), kNoCapture);
+    Check(Near(router.CameraState().VerticalFovDegrees, 57.0F), "initial 60 FOV inward notch gives 57 FOV");
+
+    for (int i = 0; i < 150; ++i)
     {
         router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, 120), MakePointLParam(10, 10), kNoCapture);
     }
-    Check(Near(router.CameraState().VerticalFovDegrees, 20.0F), "repeated wheel up clamps FOV at minimum 20");
+    Check(Near(router.CameraState().VerticalFovDegrees, 1.0F), "repeated wheel up clamps FOV at minimum 1");
     for (int i = 0; i < 5; ++i)
     {
         router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, 120), MakePointLParam(10, 10), kNoCapture);
     }
-    Check(Near(router.CameraState().VerticalFovDegrees, 20.0F), "FOV stays at minimum 20 under further wheel up");
+    Check(Near(router.CameraState().VerticalFovDegrees, 1.0F), "FOV stays at minimum 1 under further wheel up");
 
+    router.SetCameraState(ViewportCameraState{0.0F, 0.0F, 20.0F});
     router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-60)), MakePointLParam(10, 10), kNoCapture);
-    Check(Near(router.CameraState().VerticalFovDegrees, 21.0F), "fractional half-notch wheel delta scales FOV by 1 deg");
+    Check(Near(router.CameraState().VerticalFovDegrees, 20.0F / std::sqrt(0.95F)), "fractional half-notch outward scales FOV by 1/sqrt(0.95)");
 
-    for (int i = 0; i < 60; ++i)
+    for (int i = 0; i < 150; ++i)
     {
         router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-120)), MakePointLParam(10, 10), kNoCapture);
     }
@@ -409,10 +414,12 @@ void TestWheelClampsAndCameraLimits()
     router.HandleMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-120)), MakePointLParam(10, 10), kNoCapture);
     Check(Near(router.CameraState().VerticalFovDegrees, 100.0F), "FOV stays at maximum 100 under further wheel down");
 
-    router.SetCameraState(ViewportCameraState{190.0F, 120.0F, 5.0F});
+    router.SetCameraState(ViewportCameraState{190.0F, 120.0F, 0.5F});
     Check(Near(router.CameraState().YawDegrees, -170.0F), "yaw 190 wraps to -170");
     Check(Near(router.CameraState().PitchDegrees, 89.0F), "pitch 120 clamps to 89");
-    Check(Near(router.CameraState().VerticalFovDegrees, 20.0F), "SetCameraState clamps FOV 5 to 20");
+    Check(Near(router.CameraState().VerticalFovDegrees, 1.0F), "SetCameraState clamps FOV 0.5 to 1");
+    router.SetCameraState(ViewportCameraState{0.0F, 0.0F, 5.0F});
+    Check(Near(router.CameraState().VerticalFovDegrees, 5.0F), "SetCameraState keeps interior FOV 5 unchanged");
     router.SetCameraState(ViewportCameraState{-190.0F, -120.0F, 200.0F});
     Check(Near(router.CameraState().YawDegrees, 170.0F) && Near(router.CameraState().PitchDegrees, -89.0F) &&
           Near(router.CameraState().VerticalFovDegrees, 100.0F),

@@ -568,13 +568,15 @@ void TestViewportCameraValidation()
     ExpectValid(RenderSettingsValidator::Validate(ViewportCameraState{}), "viewportCamera", "default ViewportCameraState");
 
     ViewportCameraState s{};
+    s.VerticalFovDegrees = 1.0F;
+    ExpectValid(RenderSettingsValidator::Validate(s), "viewportCamera", "viewport FOV 1 inclusive min");
     s.VerticalFovDegrees = 20.0F;
-    ExpectValid(RenderSettingsValidator::Validate(s), "viewportCamera", "viewport FOV 20 inclusive min");
+    ExpectValid(RenderSettingsValidator::Validate(s), "viewportCamera", "viewport FOV 20 interior valid");
     s.VerticalFovDegrees = 100.0F;
     ExpectValid(RenderSettingsValidator::Validate(s), "viewportCamera", "viewport FOV 100 inclusive max");
 
-    s.VerticalFovDegrees = std::nextafter(20.0F, 0.0F);
-    ExpectOnlyFieldError(RenderSettingsValidator::Validate(s), "viewportCamera", "camera.verticalFov", "viewport FOV just below 20");
+    s.VerticalFovDegrees = std::nextafter(1.0F, 0.0F);
+    ExpectOnlyFieldError(RenderSettingsValidator::Validate(s), "viewportCamera", "camera.verticalFov", "viewport FOV just below 1");
     s.VerticalFovDegrees = std::nextafter(100.0F, 200.0F);
     ExpectOnlyFieldError(RenderSettingsValidator::Validate(s), "viewportCamera", "camera.verticalFov", "viewport FOV just above 100");
 

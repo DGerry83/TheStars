@@ -544,6 +544,9 @@ int main()
               "Initial view state has Empty/Idle/Idle, no active catalog, default UI visible");
         Check(h.StateView.Project(*p) == v0, "Repeated GeneratorStateView::Project calls are deterministic and equal");
         Check(p->Publisher().Snapshot() == nullptr, "Initial CatalogPublisher snapshot is null");
+        Check(v0.Render.SizeMode == StarSizeMode::Legacy && v0.Render.LegacyPixelSigma == 0.5F &&
+                  v0.Camera.VerticalFovDegrees == 60.0F,
+              "Fresh presenter view projects Legacy 0.5 px default and initial 60 degree camera FOV");
 
         const std::filesystem::path skyPath = dir / "real_sky.bin";
         h.Catalogs.Stored[skyPath.generic_string()] = MakeCatalog("HYG Real Sky", true, 42, CatalogOrigin::Hyg);

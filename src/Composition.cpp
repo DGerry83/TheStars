@@ -797,7 +797,7 @@ bool VerifySmokeInputRouting(Win32Window& window, Win32InputRouter& router, std:
     }
     const auto wheelWParam = static_cast<std::uintptr_t>(MAKEWPARAM(0, WHEEL_DELTA));
     SendMessageW(hwnd, WM_MOUSEWHEEL, wheelWParam, ClientMessageLParam(screenPoint.x, screenPoint.y));
-    if (std::fabs(router.CameraState().VerticalFovDegrees - 58.0F) > 1e-4F)
+    if (std::fabs(router.CameraState().VerticalFovDegrees - 57.0F) > 1e-4F)
     {
         failureReason = "wheel over viewport did not adjust FOV by expected notch";
         return false;

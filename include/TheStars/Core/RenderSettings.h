@@ -33,7 +33,7 @@ struct RenderSettings
     // Section 9 rendering defaults (linear bloom values, EV exposure, arcminute angular sigma, pixel legacy sigma).
     // Catalog rotation and read-only state live in CatalogMetadata (C03).
     float Exposure = 3.0F;
-    StarSizeMode SizeMode = StarSizeMode::Angular;
+    StarSizeMode SizeMode = StarSizeMode::Legacy;
     float AngularSigma = 1.0F;
     float LegacyPixelSigma = 0.5F;
     float BloomThreshold = 0.08F;

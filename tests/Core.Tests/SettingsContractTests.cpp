@@ -89,7 +89,7 @@ std::vector<ExpectedDescriptor> MakeExpectedDescriptors()
         FloatExpected("generation.bulgeNoiseStrength", 0.0, 0.0, 1.0, "", true, "generation.bulgeNoiseStrength"),
 
         FloatExpected("render.exposure", 3.0, -2.0, 8.0, "EV", false, "render.exposure"),
-        ExpectedDescriptor{"render.starSizeMode", SettingValueType::Enumeration, 0, 0, 1, 0, 0, 1, "", false, "render.starSizeMode", {0, 1}},
+        ExpectedDescriptor{"render.starSizeMode", SettingValueType::Enumeration, 1, 0, 1, 1, 0, 1, "", false, "render.starSizeMode", {0, 1}},
         FloatExpected("render.angularSigma", 1.0, 1.0, 2.0, "arcmin", false, "render.starSoftness"),
         FloatExpected("render.legacyPixelSigma", 0.5, 0.5, 4.0, "px", false, "render.starSoftness"),
         ExpectedDescriptor{"render.bloomThreshold", SettingValueType::Float, 0.08, 0.0, 0.1, 8.0, 0.0, 10.0, "linear", false, "render.bloomThreshold", {}},
@@ -110,7 +110,7 @@ std::vector<ExpectedDescriptor> MakeExpectedDescriptors()
         ExpectedDescriptor{"performance.gpuTimings", SettingValueType::Boolean, 1, 0, 1, 1, 0, 1, "", false, "performance.gpuTimings", {}},
         ExpectedDescriptor{"application.vsync", SettingValueType::Boolean, 1, 0, 1, 1, 0, 1, "", false, "settings.vsync", {}},
         ExpectedDescriptor{"application.uiScale", SettingValueType::Enumeration, 100, 100, 200, 100, 100, 200, "", false, "settings.uiScale", {100, 125, 150, 200}},
-        FloatExpected("camera.verticalFov", 60.0, 20.0, 100.0, "deg", false, "")
+        FloatExpected("camera.verticalFov", 60.0, 1.0, 100.0, "deg", false, "")
     };
 }
 
@@ -200,7 +200,10 @@ int main()
     Check(modifiedRecipe != recipe, "GenerationRecipe inequality");
 
     const RenderSettings render{};
-    Check(Near(render.Exposure, 3.0) && render.SizeMode == StarSizeMode::Angular, "Render defaults exposure and size mode");
+    Check(Near(render.Exposure, 3.0) && render.SizeMode == StarSizeMode::Legacy, "Render defaults exposure and size mode");
+    const SettingDescriptor* modeDefaultDescriptor = FindSettingDescriptor("render.starSizeMode");
+    Check(modeDefaultDescriptor != nullptr && Near(modeDefaultDescriptor->DefaultValue, static_cast<double>(render.SizeMode), 1e-12),
+          "render.starSizeMode descriptor default matches RenderSettings default");
     Check(Near(render.AngularSigma, 1.0) && Near(render.LegacyPixelSigma, 0.5), "Render defaults both sigma fields");
     Check(Near(render.BloomThreshold, 0.08) && Near(render.BloomIntensity, 0.5), "Render linear bloom defaults");
     Check(render.Bloom == BloomMode::SoftHdr && render.Tonemapping == ToneMapping::ACES && render.Output == OutputTransform::Srgb, "Render enum defaults");

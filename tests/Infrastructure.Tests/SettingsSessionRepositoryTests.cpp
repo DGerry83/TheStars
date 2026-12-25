@@ -581,6 +581,20 @@ int main()
         Check(sessionRepo.Save(p2, loadFull.Value(), true).HasValue() && ReadTextFile(p2) == fullPretty,
               "Session Load->Save round-trip is byte-identical to original serialization");
 
+        Check(loadDef.HasValue() && loadDef.Value().Render.SizeMode == StarSizeMode::Legacy &&
+                  loadDef.Value().Render.LegacyPixelSigma == 0.5F,
+              "Default session round-trip restores Legacy 0.5 px render defaults");
+        SessionState oneDegAngular = full;
+        oneDegAngular.ViewportCamera.VerticalFovDegrees = 1.0F;
+        oneDegAngular.Render.SizeMode = StarSizeMode::Angular;
+        const std::filesystem::path oneDegPath = temp.Path / "session_fov1.json";
+        Check(sessionSaver.Save(oneDegPath, oneDegAngular, false).HasValue(),
+              "FOV 1 degree session Save succeeds");
+        const auto loadOneDeg = sessionLoader.Load(oneDegPath);
+        Check(loadOneDeg.HasValue() && loadOneDeg.Value() == oneDegAngular &&
+                  oneDegAngular.SchemaVersion == 1 && sessionRepo.Load(oneDegPath).Value().SchemaVersion == 1,
+              "FOV 1 degree session round-trips at schemaVersion 1 preserving saved Angular render mode");
+
         const std::string compactFull = CompactJson(fullPretty);
         const std::string noRotation = EraseCompactField(compactFull, "rotation");
         Check(!noRotation.empty() && noRotation != compactFull, "Removed optional root rotation field");
@@ -652,7 +666,7 @@ int main()
                          ErrorCode::InvalidSettings, std::string("camera.roll"));
         writeSessionFail("camera_yaw_string", ReplaceCompactField(compactFull, "yawDegrees", R"("0")"),
                          ErrorCode::InvalidSettings, std::string("camera.yawDegrees"));
-        writeSessionFail("camera_fov_low", ReplaceCompactField(compactFull, "verticalFovDegrees", "19.5"),
+        writeSessionFail("camera_fov_low", ReplaceCompactField(compactFull, "verticalFovDegrees", "0.5"),
                          ErrorCode::InvalidSettings, std::string("camera.verticalFov"));
         writeSessionFail("camera_fov_high", ReplaceCompactField(compactFull, "verticalFovDegrees", "100.5"),
                          ErrorCode::InvalidSettings, std::string("camera.verticalFov"));

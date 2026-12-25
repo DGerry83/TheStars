@@ -19,7 +19,7 @@
         },
         "verticalFovDegrees": {
           "maximum": 100,
-          "minimum": 20,
+          "minimum": 1,
           "type": "number"
         },
         "yawDegrees": {
