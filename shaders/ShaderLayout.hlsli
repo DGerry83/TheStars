@@ -31,11 +31,12 @@ static const float kBehindCameraLimitZ = 0.001f;
 static const int kStarSizeModeAngular = 0;
 static const int kStarSizeModeLegacy = 1;
 
-#ifdef THESTARS_CLASSIC_COMPOSITE_LAYOUT
+#if defined(THESTARS_CLASSIC_COMPOSITE_LAYOUT) || defined(THESTARS_LAYOUT_SOFT_COMPOSITE)
 
 // ClassicCompositeConstants (PS b0, total size 48 bytes, three 16-byte registers; 9 variables):
+// Shared by ClassicComposite and SoftComposite (SoftComposite leaves BloomThreshold/ScreenSize unread).
 //   offset 0:  float2 ScreenSize (8), float2 InvScreenSize (8) at 8
-//   offset 16: float BloomThreshold (4, linear), float BloomIntensity (4, linear) at 20,
+//   offset 16: float BloomThreshold (4), float BloomIntensity (4) at 20,
 //              float ExtinctionPreview (4, strength), float DimmingPreview (4, strength) at 28
 //   offset 32: int EnableTonemapping (4, 0=Off 1=ACES), int OutputSrgb (4, 0=Linear 1=Srgb) at 36,
 //              float2 ReservedPad (8) at 40
@@ -53,8 +54,46 @@ cbuffer ClassicCompositeConstants : register(b0)
     float2 ReservedPad : packoffset(c2.z);
 };
 
-// PS-stage t0/b0/s0 are independent of VS-stage StarCatalog t0 and StarSplatConstants b0.
 Texture2D<float3> StarHDRTexture : register(t0);
+SamplerState linearSampler : register(s0);
+#ifdef THESTARS_LAYOUT_SOFT_COMPOSITE
+Texture2D<float3> BloomTexture : register(t1);
+#endif
+
+#elif defined(THESTARS_LAYOUT_SOFT_PREFILTER)
+
+// SoftPrefilterConstants (PS b0, total size 48 bytes, three 16-byte registers; 7 variables):
+//   offset 0:  float2 SourceSize (8), float2 InvSourceSize (8) at 8
+//   offset 16: float BloomThreshold (4, linear), float BloomKnee (4, fixed 0.65) at 20,
+//              float2 OutputSize (8, half-res dims) at 24
+//   offset 32: float2 InvOutputSize (8, 1/half-res dims), float2 ReservedPad (8) at 40
+cbuffer SoftPrefilterConstants : register(b0)
+{
+    float2 SourceSize : packoffset(c0.x);
+    float2 InvSourceSize : packoffset(c0.z);
+    float BloomThreshold : packoffset(c1.x);
+    float BloomKnee : packoffset(c1.y);
+    float2 OutputSize : packoffset(c1.z);
+    float2 InvOutputSize : packoffset(c2.x);
+    float2 ReservedPad : packoffset(c2.z);
+};
+
+Texture2D<float3> StarHDRTexture : register(t0);
+SamplerState linearSampler : register(s0);
+
+#elif defined(THESTARS_LAYOUT_SOFT_BLUR) || defined(THESTARS_LAYOUT_SOFT_UPSCALE)
+
+// SoftBlurConstants (PS b0, total size 16 bytes, one 16-byte register; 3 variables):
+//   offset 0: float2 TexelSize (8; 1/halfDims for BlurX/BlurY, 1/fullDims for Upscale UV scale)
+//   offset 8: float BloomSpread (4, (intensity/2)*0.65 for blur, 0 for upscale), float Pad (4) at 12
+cbuffer SoftBlurConstants : register(b0)
+{
+    float2 TexelSize : packoffset(c0.x);
+    float BloomSpread : packoffset(c0.z);
+    float Pad : packoffset(c0.w);
+};
+
+Texture2D<float3> InputTexture : register(t0);
 SamplerState linearSampler : register(s0);
 
 #else

@@ -912,13 +912,12 @@ void TestClassicPresentationAndBloom(ID3D11Device* device, ID3D11DeviceContext* 
         context->Flush();
         Check(DeviceRefCount(device) == refBeforeSameResize, "same-size ResizeTarget calls do not recreate GPU resources");
 
-        // SoftHdr remains explicitly rejected with InvalidInput after C23 enables Classic presentation.
+        // C24 enables SoftHdr branch: SoftHdr render succeeds on resized geometry.
         RenderSettings softHdr = pureS;
         softHdr.Bloom = BloomMode::SoftHdr;
+        ClearTarget(context, rtNew, zeroBg);
         auto softRes = renderer->Render(cam, softHdr, {rtNew.Rtv.Get(), 256, 192});
-        Check(softRes.HasError() && softRes.Error().Code == ErrorCode::InvalidInput
-            && softRes.Error().Field.has_value() && *softRes.Error().Field == "render.bloomMode",
-            "SoftHdr remains rejected with InvalidInput field=render.bloomMode");
+        Check(softRes.HasValue(), "SoftHdr render succeeds on resized target (C24)");
     }
 
     // Steady-state zero allocation with ACES + Srgb + positive bloom intensity active.
@@ -939,6 +938,403 @@ void TestClassicPresentationAndBloom(ID3D11Device* device, ID3D11DeviceContext* 
     Check(TAllocationCount == 0, "zero thread_local C++ heap allocations over 100 ACES+Srgb+ClassicBloom Render calls");
     context->OMSetRenderTargets(0, nullptr, nullptr);
     context->Flush();
+}
+
+std::uint64_t Fnv1a64OfFloats(const std::vector<float>& values)
+{
+    std::uint64_t hash = 14695981039346656037ull;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(values.data());
+    const std::size_t count = values.size() * sizeof(float);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        hash ^= static_cast<std::uint64_t>(bytes[i]);
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+double TotalRgbSum(const std::vector<float>& pixels)
+{
+    double sum = 0.0;
+    for (std::size_t i = 0; i < pixels.size(); i += 4)
+    {
+        sum += pixels[i] + pixels[i + 1] + pixels[i + 2];
+    }
+    return sum;
+}
+
+void TestSoftHdrPipeline(ID3D11Device* device, ID3D11DeviceContext* context)
+{
+    RenderTargetFixture rt;
+    Check(CreateRenderTargetFixture(device, 192, 192, rt), "C24 192x192 fixture created");
+    if (rt.Rtv == nullptr) return;
+
+    auto rendererRes = D3D11Renderer::Create(device, context);
+    Check(rendererRes.HasValue() && rendererRes.Value() != nullptr, "C24 renderer created");
+    if (!rendererRes.HasValue() || rendererRes.Value() == nullptr) return;
+    std::unique_ptr<D3D11Renderer>& renderer = rendererRes.Value();
+    Check(renderer->ResizeTarget(192, 192).HasValue(), "C24 ResizeTarget 192 initial");
+
+    const Camera cam{};
+    const RenderTarget target{rt.Rtv.Get(), 192, 192};
+    const float zeroBg[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+
+    RenderSettings baseS = BaseSettings();
+    baseS.SizeMode = StarSizeMode::Legacy;
+    baseS.LegacyPixelSigma = 2.0F;
+    baseS.Exposure = 0.0F;
+    baseS.Bloom = BloomMode::SoftHdr;
+    baseS.BloomIntensity = 0.0F;
+    baseS.BloomThreshold = 0.08F;
+    baseS.Tonemapping = ToneMapping::Off;
+    baseS.Output = OutputTransform::Linear;
+
+    const Catalog brightCat = MakeCatalog({MakeStar(300, Vector3{0.0F, 0.0F, 1.0F}, -2.0F, Color3{1.0F, 1.0F, 1.0F})});
+    Check(renderer->SetCatalog(brightCat).HasValue(), "C24 set bright star catalog");
+
+    auto renderInto = [&](const RenderSettings& s, std::vector<float>& outPixels) -> bool
+    {
+        ClearTarget(context, rt, zeroBg);
+        const bool ok = renderer->Render(cam, s, target).HasValue();
+        return ok && ReadTargetPixels(context, rt, outPixels);
+    };
+
+    // Intensity=0 Soft output matches Classic star-only linear output (no extra bloom/gain factor).
+    std::vector<float> softI0, classicI0;
+    RenderSettings classicZero = baseS;
+    classicZero.Bloom = BloomMode::Classic;
+    Check(renderInto(baseS, softI0), "Soft BloomIntensity=0 render succeeds");
+    Check(renderInto(classicZero, classicI0), "Classic BloomIntensity=0 render succeeds");
+    float zeroIntensityMaxDiff = 0.0F;
+    for (std::size_t i = 0; i < softI0.size(); i += 4)
+    {
+        for (int ch = 0; ch < 3; ++ch)
+        {
+            const float d = std::fabs(softI0[i + ch] - classicI0[i + ch]);
+            if (d > zeroIntensityMaxDiff) zeroIntensityMaxDiff = d;
+        }
+    }
+    std::cout << "C24SoftIntensityZeroMaxDiff=" << zeroIntensityMaxDiff << '\n';
+    Check(zeroIntensityMaxDiff < 0.002F, "Soft HDR BloomIntensity=0 matches pure star HDR (zero bloom contribution)");
+
+    // Intensity > 0 adds bloom energy and outer halo beyond direct star footprint; monotonic intensity.
+    RenderSettings s05 = baseS;
+    s05.BloomIntensity = 0.5F;
+    RenderSettings s10 = baseS;
+    s10.BloomIntensity = 1.0F;
+    std::vector<float> softI05, softI10;
+    Check(renderInto(s05, softI05), "Soft intensity 0.5 render succeeds");
+    Check(renderInto(s10, softI10), "Soft intensity 1.0 render succeeds");
+    const double sumI0 = TotalRgbSum(softI0);
+    const double bloomAddedHalf = TotalRgbSum(softI05) - sumI0;
+    const double bloomAddedOne = TotalRgbSum(softI10) - sumI0;
+    Check(bloomAddedOne > 0.05, "Soft HDR positive intensity adds bloom energy");
+    Check(bloomAddedHalf > 0.0 && bloomAddedHalf < bloomAddedOne, "Soft HDR bloom energy increases monotonically with intensity (source spread coupling noted)");
+
+    double outerHaloSum = 0.0;
+    for (std::uint32_t y = 0; y < 192; ++y)
+    {
+        for (std::uint32_t x = 0; x < 192; ++x)
+        {
+            const double dx = static_cast<double>(x) + 0.5 - 96.0;
+            const double dy = static_cast<double>(y) + 0.5 - 96.0;
+            const double r = std::sqrt(dx * dx + dy * dy);
+            if (r > 10.0 && r < 24.0)
+            {
+                const std::size_t idx = (static_cast<std::size_t>(y) * 192 + x) * 4;
+                for (int ch = 0; ch < 3; ++ch)
+                {
+                    const double d = static_cast<double>(softI10[idx + ch]) - softI0[idx + ch];
+                    if (d > 0.0) outerHaloSum += d;
+                }
+            }
+        }
+    }
+    std::cout << "C24SoftBloomEnergy half=" << bloomAddedHalf << " one=" << bloomAddedOne
+              << " outerRing10to24Diff=" << outerHaloSum << '\n';
+    Check(outerHaloSum > 0.01, "Soft HDR bloom halo reaches outer ring r=10..24px");
+
+    // Threshold monotonicity at fixed intensity (spread fixed by intensity): linear threshold direct use.
+    RenderSettings th0 = s05;
+    th0.BloomThreshold = 0.0F;
+    std::vector<float> imgTh0, imgTh008;
+    Check(renderInto(th0, imgTh0) && renderInto(s05, imgTh008), "Soft threshold comparison renders succeed");
+    const double bloomAtTh0 = TotalRgbSum(imgTh0) - sumI0;
+    const double bloomAtTh008 = TotalRgbSum(imgTh008) - sumI0;
+    std::cout << "C24SoftThreshold bloomSumAt0=" << bloomAtTh0 << " bloomSumAt008=" << bloomAtTh008
+              << " ratio008to0=" << (bloomAtTh008 / (bloomAtTh0 > 0.0 ? bloomAtTh0 : 1.0)) << '\n';
+    Check(bloomAtTh0 > bloomAtTh008 && bloomAtTh008 > 0.0, "lower linear Soft threshold produces more bloom than 0.08");
+    Check(bloomAtTh008 < 0.98 * bloomAtTh0, "Soft threshold 0.08 used directly as linear (not UI/100)");
+
+    // Soft HDR 2x2 matrix with positive bloom intensity (verify CPU ACES/sRGB formulas from Off/Linear output).
+    RenderSettings linPos = s05;
+    std::vector<float> softLinPixels;
+    Check(renderInto(linPos, softLinPixels), "Soft Off/Linear baseline with bloom render succeeds");
+    const std::pair<ToneMapping, OutputTransform> softCombos[4] = {
+        {ToneMapping::Off, OutputTransform::Linear},
+        {ToneMapping::ACES, OutputTransform::Linear},
+        {ToneMapping::Off, OutputTransform::Srgb},
+        {ToneMapping::ACES, OutputTransform::Srgb}};
+    float softMatrixErr[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+    for (int idx = 0; idx < 4; ++idx)
+    {
+        RenderSettings s = linPos;
+        s.Tonemapping = softCombos[idx].first;
+        s.Output = softCombos[idx].second;
+        std::vector<float> outPx;
+        Check(renderInto(s, outPx), "Soft matrix cell render succeeds");
+        double maxErr = 0.0;
+        bool alphaExact = true;
+        for (std::size_t i = 0; i < outPx.size(); i += 4)
+        {
+            alphaExact = alphaExact && std::isfinite(outPx[i]) && outPx[i] >= 0.0F;
+            for (int ch = 0; ch < 3; ++ch)
+            {
+                const double expected = ApplyMatrixCpuFormula(softLinPixels[i + ch], s.Tonemapping, s.Output);
+                const double err = std::fabs(static_cast<double>(outPx[i + ch]) - expected);
+                if (err > maxErr) maxErr = err;
+            }
+        }
+        softMatrixErr[idx] = static_cast<float>(maxErr);
+        Check(alphaExact && maxErr < 0.002, "Soft matrix output matches independent CPU ACES/sRGB formulas on linear radiance");
+    }
+    std::cout << "C24SoftMatrixMaxErr OffLinear=" << softMatrixErr[0] << " AcesLinear=" << softMatrixErr[1]
+              << " OffSrgb=" << softMatrixErr[2] << " AcesSrgb=" << softMatrixErr[3] << '\n';
+
+    // Caller background and alpha preservation on Soft HDR with non-zero background.
+    {
+        const float nzBg[4] = {0.03F, 0.02F, 0.04F, 0.37F};
+        ClearTarget(context, rt, nzBg);
+        Check(renderer->Render(cam, s05, target).HasValue(), "Soft render on non-zero background succeeds");
+        std::vector<float> nzPixels;
+        ReadTargetPixels(context, rt, nzPixels);
+        bool alphaOk = true;
+        for (std::size_t i = 0; i < nzPixels.size(); i += 4) alphaOk = alphaOk && (nzPixels[i + 3] == 0.37F);
+        const bool farBgExact = (nzPixels[0] == nzBg[0] && nzPixels[1] == nzBg[1] && nzPixels[2] == nzBg[2]);
+        Check(alphaOk, "Soft HDR preserves caller alpha bit-exact");
+        Check(farBgExact, "Soft HDR preserves far caller background RGB bit-exact (no clear, additive bloom)");
+    }
+
+    // Exposure once and manual preview factors on Soft pure star path.
+    RenderSettings expS = baseS;
+    expS.Exposure = 1.0F;
+    std::vector<float> exp1Px;
+    Check(renderInto(expS, exp1Px), "Soft Exposure +1 render succeeds");
+    CheckNear(TotalRgbSum(exp1Px) / sumI0, 2.0, 0.05, "Soft HDR exposure applied once (+1 EV ~ 2x total linear flux)");
+    Check(TotalRgbSum(exp1Px) / sumI0 < 3.0, "Soft HDR exposure not squared");
+
+    RenderSettings extS = baseS;
+    auto sumForExt = [&](const RenderSettings& s) -> double
+    {
+        std::vector<float> tmp;
+        renderInto(s, tmp);
+        return TotalRgbSum(tmp);
+    };
+    const double sBase = sumForExt(extS);
+    extS.ExtinctionPreview = 1.0F;
+    const double sExt = sumForExt(extS);
+    extS.ExtinctionPreview = 0.0F;
+    extS.DimmingPreview = 2.0F;
+    const double sDim = sumForExt(extS);
+    extS.ExtinctionPreview = 1.0F;
+    const double sBoth = sumForExt(extS);
+    CheckNear(sExt / sBase, 0.5, 0.01, "Soft ExtinctionPreview=1 gives 0.5 factor");
+    CheckNear(sDim / sBase, 1.0 / 3.0, 0.01, "Soft DimmingPreview=2 gives 1/3 factor");
+    CheckNear(sBoth / sBase, 1.0 / 6.0, 0.01, "Soft combined Ext=1 Dim=2 gives 1/6 multiplicative factor");
+
+    // Explicit Classic vs Soft branch produces distinct outputs; Classic -> Soft -> Classic restores Classic bits.
+    RenderSettings branchClassic = BaseSettings();
+    branchClassic.Bloom = BloomMode::Classic;
+    branchClassic.BloomIntensity = 0.5F;
+    branchClassic.BloomThreshold = 0.08F;
+    branchClassic.LegacyPixelSigma = 2.0F;
+    branchClassic.Exposure = 0.0F;
+    branchClassic.Tonemapping = ToneMapping::Off;
+    branchClassic.Output = OutputTransform::Linear;
+    RenderSettings branchSoft = branchClassic;
+    branchSoft.Bloom = BloomMode::SoftHdr;
+
+    std::vector<float> c1, softImg, c2;
+    Check(renderInto(branchClassic, c1), "branch Classic 1 render succeeds");
+    Check(renderInto(branchSoft, softImg), "branch Soft render succeeds");
+    Check(renderInto(branchClassic, c2), "branch Classic 2 render succeeds");
+    float branchMaxDiff = 0.0F;
+    for (std::size_t i = 0; i < c1.size(); ++i)
+    {
+        if (i % 4 == 3) continue;
+        const float d = std::fabs(c1[i] - softImg[i]);
+        if (d > branchMaxDiff) branchMaxDiff = d;
+    }
+    std::cout << "C24BranchMaxDiff ClassicVsSoft=" << branchMaxDiff << '\n';
+    Check(branchMaxDiff > 0.005F, "Classic and SoftHdr branches produce measurably different bloom outputs");
+    Check(c1 == c2, "Classic output bit-identical before and after switching to SoftHdr");
+
+    // Deterministic golden FNV-1a hashes: repeat renders and second renderer instance agree.
+    std::vector<float> hashRunA, hashRunB;
+    RenderSettings hashS = branchSoft;
+    Check(renderInto(hashS, hashRunA) && renderInto(hashS, hashRunB), "hash repeat renders succeed");
+    const std::uint64_t hA = Fnv1a64OfFloats(hashRunA);
+    const std::uint64_t hB = Fnv1a64OfFloats(hashRunB);
+    Check(hA == hB, "repeated Soft HDR renders have identical FNV-1a hashes");
+    RenderSettings hashMatrixS = hashS;
+    hashMatrixS.Tonemapping = ToneMapping::ACES;
+    hashMatrixS.Output = OutputTransform::Srgb;
+    std::vector<float> hashMatrixPx;
+    Check(renderInto(hashMatrixS, hashMatrixPx), "hash ACES/Srgb render succeeds");
+    const std::uint64_t hMatrix = Fnv1a64OfFloats(hashMatrixPx);
+
+    auto secondRendererRes = D3D11Renderer::Create(device, context);
+    Check(secondRendererRes.HasValue(), "second renderer for instance determinism created");
+    if (secondRendererRes.HasValue())
+    {
+        auto secondR = std::move(secondRendererRes).Value();
+        secondR->ResizeTarget(192, 192);
+        secondR->SetCatalog(brightCat);
+        ClearTarget(context, rt, zeroBg);
+        Check(secondR->Render(cam, hashS, target).HasValue(), "second renderer Soft render succeeds");
+        std::vector<float> secondPixels;
+        ReadTargetPixels(context, rt, secondPixels);
+        Check(Fnv1a64OfFloats(secondPixels) == hA, "fresh renderer instance produces identical Soft HDR golden hash");
+    }
+    std::cout << "C24GoldenHashes softOffLinear=0x" << std::hex << hA
+              << " softAcesSrgb=0x" << hMatrix << std::dec << '\n';
+
+    // SoftHdr before SetCatalog on fresh renderer is valid empty sky preserving background.
+    auto emptyR = D3D11Renderer::Create(device, context);
+    if (emptyR.HasValue())
+    {
+        auto er = std::move(emptyR).Value();
+        er->ResizeTarget(192, 192);
+        ClearTarget(context, rt, zeroBg);
+        Check(er->Render(cam, hashS, target).HasValue(), "SoftHdr Render before SetCatalog succeeds as empty sky");
+        std::vector<float> emptyPx;
+        ReadTargetPixels(context, rt, emptyPx);
+        Check(TotalRgbSum(emptyPx) == 0.0, "SoftHdr zero-star render leaves black background unchanged");
+    }
+
+    // State poison/restore on SoftHdr success and SoftHdr early errors.
+    {
+        PoisonResources poison;
+        Check(BuildPoisonResources(device, poison), "SoftHdr state test poison resources built");
+        ApplyPoisonState(context, poison);
+        StateSnapshot sb;
+        sb.Capture(context);
+        Check(renderer->Render(cam, branchSoft, target).HasValue(), "SoftHdr render with poisoned state succeeds");
+        StateSnapshot sa;
+        sa.Capture(context);
+        Check(StatesMatch(sb, sa), "SoftHdr success restores full caller state including t1 SRV");
+
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            ApplyPoisonState(context, poison);
+            StateSnapshot b0;
+            b0.Capture(context);
+            Camera badCam = cam;
+            RenderTarget badT = target;
+            RenderSettings badS = branchSoft;
+            if (mode == 0) badCam.VerticalFovRadians = 0.0F;
+            if (mode == 1) badT.Height = 100;
+            if (mode == 2) badS.BloomThreshold = 1.0F;
+            auto res = renderer->Render(badCam, badS, badT);
+            StateSnapshot a0;
+            a0.Capture(context);
+            Check(res.HasError() && StatesMatch(b0, a0), "SoftHdr early error restores full poisoned caller state");
+        }
+    }
+
+    // Resize/reuse at odd and tiny dimensions with SoftHdr; strong-commit failure on oversized width.
+    {
+        RenderTargetFixture rtOdd, rtOne;
+        Check(CreateRenderTargetFixture(device, 255, 191, rtOdd) && CreateRenderTargetFixture(device, 1, 1, rtOne),
+            "odd and 1x1 target fixtures created");
+        RenderSettings oddS = branchSoft;
+        for (const RenderTargetFixture* fx : {&rtOdd, &rtOne})
+        {
+            Check(renderer->ResizeTarget(fx->Width, fx->Height).HasValue(), "ResizeTarget odd/tiny dims succeeds");
+            const float clearC[4] = {0.0F, 0.0F, 0.0F, 0.4F};
+            context->ClearRenderTargetView(fx->Rtv.Get(), clearC);
+            Check(renderer->Render(cam, oddS, {fx->Rtv.Get(), fx->Width, fx->Height}).HasValue(),
+                "SoftHdr render succeeds on odd/tiny dimensions");
+            std::vector<float> tmp(static_cast<std::size_t>(fx->Width) * fx->Height * 4, -1.0F);
+            context->CopyResource(fx->Staging.Get(), fx->Texture.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            const bool mapOk = SUCCEEDED(context->Map(fx->Staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+            bool finiteOk = mapOk;
+            if (mapOk)
+            {
+                const std::size_t rb = static_cast<std::size_t>(fx->Width) * 4 * sizeof(float);
+                for (std::uint32_t y = 0; y < fx->Height; ++y)
+                {
+                    const auto* src = static_cast<const std::uint8_t*>(mapped.pData) + y * mapped.RowPitch;
+                    auto* dst = reinterpret_cast<std::uint8_t*>(tmp.data()) + y * rb;
+                    std::memcpy(dst, src, rb);
+                }
+                context->Unmap(fx->Staging.Get(), 0);
+            }
+            for (std::size_t i = 0; i < tmp.size(); i += 4) finiteOk = finiteOk && std::isfinite(tmp[i]) && tmp[i + 3] == 0.4F;
+            Check(finiteOk, "odd/tiny SoftHdr readback finite with caller alpha preserved");
+        }
+
+        Check(renderer->ResizeTarget(192, 192).HasValue(), "restore ResizeTarget 192");
+        ClearTarget(context, rt, zeroBg);
+        Check(renderer->Render(cam, branchSoft, target).HasValue(), "baseline Soft render before failed resize");
+        std::vector<float> baselineSoftPixels;
+        ReadTargetPixels(context, rt, baselineSoftPixels);
+
+        context->Flush();
+        const LONG refBeforeFailResize = DeviceRefCount(device);
+        auto badResize = renderer->ResizeTarget((std::numeric_limits<std::uint32_t>::max)(), 100);
+        context->Flush();
+        const bool badResizeCodeOk = badResize.HasError()
+            && badResize.Error().Code == ErrorCode::RenderInitializationFailed
+            && badResize.Error().PlatformCode.has_value()
+            && FAILED(static_cast<HRESULT>(*badResize.Error().PlatformCode));
+        Check(badResizeCodeOk, "oversized ResizeTarget(UINT32_MAX,100) fails with RenderInitializationFailed and failed HRESULT PlatformCode");
+        Check(DeviceRefCount(device) == refBeforeFailResize, "failed ResizeTarget leaves device COM refcount unchanged");
+
+        ClearTarget(context, rt, zeroBg);
+        Check(renderer->Render(cam, branchSoft, target).HasValue(), "render to prior geometry succeeds after failed ResizeTarget");
+        std::vector<float> afterFailPixels;
+        ReadTargetPixels(context, rt, afterFailPixels);
+        Check(baselineSoftPixels == afterFailPixels, "failed ResizeTarget preserved prior complete resource set and geometry (bit-identical pixels)");
+
+        for (int i = 0; i < 5; ++i) renderer->ResizeTarget(192, 192);
+        context->Flush();
+        Check(DeviceRefCount(device) == refBeforeFailResize, "same-size ResizeTarget after SoftHdr does not recreate resources");
+    }
+
+    // Zero steady-state allocations and stable refcounts for Soft-only and alternating Classic/Soft renders.
+    {
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context->Flush();
+        for (int i = 0; i < 10; ++i) renderer->Render(cam, branchSoft, target);
+        context->Flush();
+        const LONG baseRefSoft = DeviceRefCount(device);
+        const uint64_t seqBeforeSoft = renderer->GetStatistics().FrameSequence;
+        TAllocationCount = 0;
+        TCountAllocations = true;
+        for (int i = 0; i < 100; ++i) renderer->Render(cam, branchSoft, target);
+        TCountAllocations = false;
+        context->Flush();
+        Check(TAllocationCount == 0, "zero thread_local C++ allocations across 100 SoftHdr-only Render calls");
+        Check(DeviceRefCount(device) == baseRefSoft, "device COM refcount unchanged over 100 SoftHdr renders");
+        Check(renderer->GetStatistics().FrameSequence == seqBeforeSoft + 100, "FrameSequence advances once per Soft Render (not per pass)");
+
+        const uint64_t seqBeforeAlt = renderer->GetStatistics().FrameSequence;
+        TAllocationCount = 0;
+        TCountAllocations = true;
+        for (int i = 0; i < 100; ++i)
+        {
+            renderer->Render(cam, (i % 2 == 0) ? branchClassic : branchSoft, target);
+        }
+        TCountAllocations = false;
+        context->Flush();
+        Check(TAllocationCount == 0, "zero thread_local C++ allocations over 100 alternating Classic/SoftHdr renders");
+        Check(DeviceRefCount(device) == baseRefSoft, "device COM refcount unchanged over alternating branch renders");
+        Check(renderer->GetStatistics().FrameSequence == seqBeforeAlt + 100, "FrameSequence advances by 100 over alternating renders");
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context->Flush();
+    }
 }
 
 void TestRealCatalogsAt1080p(ID3D11Device* device, ID3D11DeviceContext* context)
@@ -1563,7 +1959,7 @@ int main()
             {"non-orthonormal camera", ErrorCode::InvalidSettings, "", 3},
             {"NaN camera FOV", ErrorCode::InvalidSettings, "", 4},
             {"NaN settings exposure", ErrorCode::InvalidSettings, "", 5},
-            {"SoftHdr bloom rejected", ErrorCode::InvalidInput, "render.bloomMode", 6},
+            {"invalid bloom enum rejected", ErrorCode::InvalidSettings, "render.bloomMode", 6},
             {"out-of-range bloom threshold", ErrorCode::InvalidSettings, "render.bloomThreshold", 7},
             {"FOV at pi upper bound", ErrorCode::InvalidSettings, "camera.verticalFovRadians", 8},
         };
@@ -1594,7 +1990,7 @@ int main()
                 case 3: c.Right = Vector3{0.5F, 0.0F, 0.0F}; break;
                 case 4: c.VerticalFovRadians = std::numeric_limits<float>::quiet_NaN(); break;
                 case 5: s.Exposure = std::numeric_limits<float>::quiet_NaN(); break;
-                case 6: s.Bloom = BloomMode::SoftHdr; break;
+                case 6: s.Bloom = static_cast<BloomMode>(99); break;
                 case 7: s.BloomThreshold = 1.0F; break;
                 case 8: c.VerticalFovRadians = 3.14159265F; break;
                 default: break;
@@ -1769,6 +2165,7 @@ int main()
     }
 
     TestClassicPresentationAndBloom(device.Get(), context.Get());
+    TestSoftHdrPipeline(device.Get(), context.Get());
     TestRealCatalogsAt1080p(device.Get(), context.Get());
 
     std::cout << "D3D11RendererTests: checks=" << Checks << " failures=" << Failures << '\n';

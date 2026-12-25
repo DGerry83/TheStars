@@ -28,7 +28,8 @@
 | C21 | Done | Coordinate/projection helpers, D3D11 renderer implementation, state scope, 142-check WARP tests; IMP-C21 | Debug/Release CTest 18/18; 40/40 repeats; exact state restoration; zero hot-path allocations; public external render passed | G3: PASS; G6: PASS | Additive renderer complete for Off/Linear/Classic validation; C22 real catalogs next |
 | C22 | Done | MinimalD3D11 external example, real/expanded 1080p tests, validation BMPs/report; IMP-C22 | Debug/Release CTest 18/18; 194 renderer checks; all 109400/250000/400000 catalogs rendered with 492 heroes and state restoration; external package consumer passed | G3: PASS; G6: PASS; M6: PASS | Real-world renderer validation complete; images retained in build/renderer-validation |
 | C23 | Done | Fullscreen/classic shaders, HDR target, output transforms, manual previews, state/test extensions; IMP-C23 | Debug/Release CTest 18/18; 251 focused checks; 25/25 reflection checks; fxc warning-free; external consumer and native audits passed | G3: PASS; G6: PASS | Classic presentation complete; SoftHdr C24 remains |
-| C24-C41 | Pending | - | - | - | Continue through C36 without routine input |
+| C24 | Done | Five Soft HDR shaders/bundle, four-target strong-commit renderer, 323-check tests; IMP-C24 | Debug/Release CTest 18/18; 93/93 reflection checks; deterministic cross-config hashes; external Soft consumer and native audits passed | G3: PASS; G6: PASS | Classic and Soft HDR fully supported; C25 safety verification next |
+| C25-C41 | Pending | - | - | - | Continue through C36 without routine input |
 
 ### Blockers
 

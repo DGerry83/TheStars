@@ -225,3 +225,44 @@ function(thestars_add_classic_shaders target_name)
         ARTIFACTS "${fs_cso};${cc_cso};${fs_asm};${cc_asm};${fs_header};${cc_header}"
     )
 endfunction()
+
+function(thestars_add_soft_hdr_shaders target_name)
+    set(soft_basenames "SoftPrefilter.pixel;BlurX.pixel;BlurY.pixel;Upscale.pixel;SoftComposite.pixel")
+    set(soft_files "SoftPrefilter.hlsl;BlurX.hlsl;BlurY.hlsl;Upscale.hlsl;SoftComposite.hlsl")
+    set(soft_symbols "kSoftPrefilterPixelShader;kBlurXPixelShader;kBlurYPixelShader;kUpscalePixelShader;kSoftCompositePixelShader")
+
+    set(all_headers)
+    set(all_artifacts)
+    list(LENGTH soft_basenames soft_count)
+    math(EXPR soft_last "${soft_count} - 1")
+    foreach(index RANGE ${soft_last})
+        list(GET soft_basenames ${index} base)
+        list(GET soft_files ${index} file)
+        list(GET soft_symbols ${index} sym)
+        thestars_compile_hlsl(
+            BASENAME "${base}"
+            SOURCE "${THESTARS_SHADER_SOURCE_DIR}/${file}"
+            PROFILE "ps_5_0"
+            ENTRY "main"
+            ARRAY_SYMBOL "${sym}"
+        )
+        list(APPEND all_headers "${THESTARS_LAST_SHADER_FXC_HEADER}")
+        list(APPEND all_artifacts
+            "${THESTARS_LAST_SHADER_CSO}"
+            "${THESTARS_LAST_SHADER_FXC_HEADER}"
+            "${THESTARS_LAST_SHADER_ASM}")
+    endforeach()
+
+    thestars_add_shader_bundle(
+        TARGET "${target_name}"
+        BUNDLE_TARGET "TheStarsSoftHdrShaders"
+        NAMESPACE "TheStars"
+        HEADER_NAME "SoftHdrShaders.h"
+        SOURCE_NAME "SoftHdrShaders.cpp"
+        SYMBOLS "${soft_symbols}"
+        ENTRY_POINTS "main;main;main;main;main"
+        ENTRY_CONSTANTS "kSoftPrefilterPixelEntryPoint;kBlurXPixelEntryPoint;kBlurYPixelEntryPoint;kUpscalePixelEntryPoint;kSoftCompositePixelEntryPoint"
+        FXC_HEADERS "${all_headers}"
+        ARTIFACTS "${all_artifacts}"
+    )
+endfunction()

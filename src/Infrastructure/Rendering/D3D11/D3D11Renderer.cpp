@@ -3,6 +3,7 @@
 #include "ClassicShaders.h"
 #include "D3D11RenderStateScope.h"
 #include "D3D11ResourceFactory.h"
+#include "SoftHdrShaders.h"
 #include "StarSplatShaders.h"
 
 #include "Core/Rendering/CoordinateTransform.h"
@@ -111,6 +112,43 @@ static_assert(offsetof(ClassicCompositeConstantsData, EnableTonemapping) == 32);
 static_assert(offsetof(ClassicCompositeConstantsData, OutputSrgb) == 36);
 static_assert(offsetof(ClassicCompositeConstantsData, ReservedPad) == 40);
 
+struct alignas(16) SoftPrefilterConstantsData
+{
+    float SourceSize[2];
+    float InvSourceSize[2];
+    float BloomThreshold;
+    float BloomKnee;
+    float OutputSize[2];
+    float InvOutputSize[2];
+    float ReservedPad[2];
+};
+
+static_assert(sizeof(SoftPrefilterConstantsData) == 48, "SoftPrefilterConstants must be 48 bytes");
+static_assert(alignof(SoftPrefilterConstantsData) == 16, "SoftPrefilterConstants must be 16-byte aligned");
+static_assert(offsetof(SoftPrefilterConstantsData, SourceSize) == 0);
+static_assert(offsetof(SoftPrefilterConstantsData, InvSourceSize) == 8);
+static_assert(offsetof(SoftPrefilterConstantsData, BloomThreshold) == 16);
+static_assert(offsetof(SoftPrefilterConstantsData, BloomKnee) == 20);
+static_assert(offsetof(SoftPrefilterConstantsData, OutputSize) == 24);
+static_assert(offsetof(SoftPrefilterConstantsData, InvOutputSize) == 32);
+static_assert(offsetof(SoftPrefilterConstantsData, ReservedPad) == 40);
+
+struct alignas(16) SoftBlurConstantsData
+{
+    float TexelSize[2];
+    float BloomSpread;
+    float Pad;
+};
+
+static_assert(sizeof(SoftBlurConstantsData) == 16, "SoftBlurConstants must be 16 bytes");
+static_assert(alignof(SoftBlurConstantsData) == 16, "SoftBlurConstants must be 16-byte aligned");
+static_assert(offsetof(SoftBlurConstantsData, TexelSize) == 0);
+static_assert(offsetof(SoftBlurConstantsData, BloomSpread) == 8);
+static_assert(offsetof(SoftBlurConstantsData, Pad) == 12);
+
+constexpr float kSoftBloomKnee = 0.65F;
+constexpr float kSoftSpreadScale = 0.65F;
+
 Error MakeInvalidInputError(const char* field, const char* message)
 {
     Error error(ErrorCode::InvalidInput, message);
@@ -135,6 +173,25 @@ Result<None> MakeInvalidSettingsResult(const char* field, const char* message)
     Error error(ErrorCode::InvalidSettings, message);
     error.Field = field;
     return Result<None>::Failure(std::move(error));
+}
+
+Result<None> UploadConstantBuffer(
+    ID3D11DeviceContext* context,
+    ID3D11Buffer* buffer,
+    const void* data,
+    std::size_t byteCount,
+    const char* stageField)
+{
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    const HRESULT hr = context->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+    if (FAILED(hr) || mapped.pData == nullptr)
+    {
+        return Result<None>::Failure(MakeHResultError(
+            FAILED(hr) ? hr : E_FAIL, stageField, "D3D11 constant buffer Map failed"));
+    }
+    std::memcpy(mapped.pData, data, byteCount);
+    context->Unmap(buffer, 0);
+    return Result<None>::Success();
 }
 
 Result<None> ValidateFloatSetting(float value, const char* field)
@@ -241,6 +298,16 @@ struct D3D11Renderer::Impl
     ComPtr<ID3D11VertexShader> FullscreenVS;
     ComPtr<ID3D11PixelShader> ClassicCompositePS;
     RenderTargetTextureResources HdrTarget;
+    RenderTargetTextureResources SoftTempTarget;
+    RenderTargetTextureResources SoftBlurTarget;
+    RenderTargetTextureResources SoftFullBloomTarget;
+    ComPtr<ID3D11Buffer> SoftPrefilterCB;
+    ComPtr<ID3D11Buffer> SoftBlurCB;
+    ComPtr<ID3D11PixelShader> SoftPrefilterPS;
+    ComPtr<ID3D11PixelShader> SoftBlurXPS;
+    ComPtr<ID3D11PixelShader> SoftBlurYPS;
+    ComPtr<ID3D11PixelShader> SoftUpscalePS;
+    ComPtr<ID3D11PixelShader> SoftCompositePS;
     std::uint32_t AllocatedHdrWidth = 0;
     std::uint32_t AllocatedHdrHeight = 0;
     ComPtr<ID3D11Buffer> CatalogBuffer;
@@ -458,6 +525,52 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::Create(
         }
         impl->ClassicCompositePS = std::move(ccPsResult).Value();
 
+        D3D11_BUFFER_DESC softPrefCbDesc{};
+        softPrefCbDesc.ByteWidth = sizeof(SoftPrefilterConstantsData);
+        softPrefCbDesc.Usage = D3D11_USAGE_DYNAMIC;
+        softPrefCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        softPrefCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        auto softPrefCbResult = D3D11ResourceFactory::CreateBuffer(
+            device, softPrefCbDesc, nullptr, "renderer.softPrefilterCB");
+        if (softPrefCbResult.HasError())
+        {
+            return Result<std::unique_ptr<D3D11Renderer>>::Failure(softPrefCbResult.Error());
+        }
+        impl->SoftPrefilterCB = std::move(softPrefCbResult).Value();
+
+        D3D11_BUFFER_DESC softBlurCbDesc = softPrefCbDesc;
+        softBlurCbDesc.ByteWidth = sizeof(SoftBlurConstantsData);
+        auto softBlurCbResult = D3D11ResourceFactory::CreateBuffer(
+            device, softBlurCbDesc, nullptr, "renderer.softBlurCB");
+        if (softBlurCbResult.HasError())
+        {
+            return Result<std::unique_ptr<D3D11Renderer>>::Failure(softBlurCbResult.Error());
+        }
+        impl->SoftBlurCB = std::move(softBlurCbResult).Value();
+
+        const unsigned char* softPsArrays[5] = {
+            kSoftPrefilterPixelShader, kBlurXPixelShader, kBlurYPixelShader,
+            kUpscalePixelShader, kSoftCompositePixelShader};
+        const std::size_t softPsSizes[5] = {
+            kSoftPrefilterPixelShaderSize, kBlurXPixelShaderSize, kBlurYPixelShaderSize,
+            kUpscalePixelShaderSize, kSoftCompositePixelShaderSize};
+        const char* softPsStages[5] = {
+            "renderer.softPrefilterPS", "renderer.softBlurXPS", "renderer.softBlurYPS",
+            "renderer.softUpscalePS", "renderer.softCompositePS"};
+        ComPtr<ID3D11PixelShader>* softPsTargets[5] = {
+            &impl->SoftPrefilterPS, &impl->SoftBlurXPS, &impl->SoftBlurYPS,
+            &impl->SoftUpscalePS, &impl->SoftCompositePS};
+        for (int i = 0; i < 5; ++i)
+        {
+            auto softPsResult = D3D11ResourceFactory::CreatePixelShader(
+                device, softPsArrays[i], softPsSizes[i], softPsStages[i]);
+            if (softPsResult.HasError())
+            {
+                return Result<std::unique_ptr<D3D11Renderer>>::Failure(softPsResult.Error());
+            }
+            *softPsTargets[i] = std::move(softPsResult).Value();
+        }
+
         return Result<std::unique_ptr<D3D11Renderer>>::Success(
             std::unique_ptr<D3D11Renderer>(new D3D11Renderer(std::move(impl))));
     }
@@ -562,6 +675,9 @@ Result<None> D3D11Renderer::ResizeTarget(std::uint32_t width, std::uint32_t heig
         return Result<None>::Failure(MakeInvalidInputError("height", "ResizeTarget height must be nonzero"));
     }
     if (Impl_->HdrTarget.Texture != nullptr
+        && Impl_->SoftTempTarget.Texture != nullptr
+        && Impl_->SoftBlurTarget.Texture != nullptr
+        && Impl_->SoftFullBloomTarget.Texture != nullptr
         && Impl_->AllocatedHdrWidth == width && Impl_->AllocatedHdrHeight == height)
     {
         Impl_->TargetWidth = width;
@@ -571,15 +687,43 @@ Result<None> D3D11Renderer::ResizeTarget(std::uint32_t width, std::uint32_t heig
         return Result<None>::Success();
     }
 
+    const std::uint32_t halfW = (width / 2U == 0U) ? 1U : (width / 2U);
+    const std::uint32_t halfH = (height / 2U == 0U) ? 1U : (height / 2U);
+
     auto hdrResult = D3D11ResourceFactory::CreateRenderTargetTexture(
         Impl_->Device, width, height, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.hdrTarget");
     if (hdrResult.HasError())
     {
         return Result<None>::Failure(hdrResult.Error());
     }
+    auto tempResult = D3D11ResourceFactory::CreateRenderTargetTexture(
+        Impl_->Device, halfW, halfH, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softTempTarget");
+    if (tempResult.HasError())
+    {
+        return Result<None>::Failure(tempResult.Error());
+    }
+    auto blurResult = D3D11ResourceFactory::CreateRenderTargetTexture(
+        Impl_->Device, halfW, halfH, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softBlurTarget");
+    if (blurResult.HasError())
+    {
+        return Result<None>::Failure(blurResult.Error());
+    }
+    auto fullBloomResult = D3D11ResourceFactory::CreateRenderTargetTexture(
+        Impl_->Device, width, height, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softFullBloomTarget");
+    if (fullBloomResult.HasError())
+    {
+        return Result<None>::Failure(fullBloomResult.Error());
+    }
 
     RenderTargetTextureResources newHdr = std::move(hdrResult).Value();
+    RenderTargetTextureResources newTemp = std::move(tempResult).Value();
+    RenderTargetTextureResources newBlur = std::move(blurResult).Value();
+    RenderTargetTextureResources newFull = std::move(fullBloomResult).Value();
+
     Impl_->HdrTarget = std::move(newHdr);
+    Impl_->SoftTempTarget = std::move(newTemp);
+    Impl_->SoftBlurTarget = std::move(newBlur);
+    Impl_->SoftFullBloomTarget = std::move(newFull);
     Impl_->AllocatedHdrWidth = width;
     Impl_->AllocatedHdrHeight = height;
     Impl_->TargetWidth = width;
@@ -602,7 +746,9 @@ Result<None> D3D11Renderer::Render(
             MakeInvalidInputError("target.Rtv", "Render target RTV must be non-null"));
     }
     if (!target.IsValid() || !Impl_->HasTargetGeometry || Impl_->HdrTarget.Rtv == nullptr
-        || Impl_->HdrTarget.Srv == nullptr
+        || Impl_->HdrTarget.Srv == nullptr || Impl_->SoftTempTarget.Rtv == nullptr
+        || Impl_->SoftTempTarget.Srv == nullptr || Impl_->SoftBlurTarget.Rtv == nullptr
+        || Impl_->SoftFullBloomTarget.Rtv == nullptr || Impl_->SoftFullBloomTarget.Srv == nullptr
         || target.Width != Impl_->TargetWidth || target.Height != Impl_->TargetHeight)
     {
         return Result<None>::Failure(
@@ -627,12 +773,6 @@ Result<None> D3D11Renderer::Render(
     if (settingsValidation.HasError())
     {
         return Result<None>::Failure(settingsValidation.Error());
-    }
-
-    if (settings.Bloom == BloomMode::SoftHdr)
-    {
-        return Result<None>::Failure(MakeInvalidInputError(
-            "render.bloomMode", "BloomMode::SoftHdr is not supported until C24"));
     }
 
     StarSplatConstantsData constants{};
@@ -672,31 +812,18 @@ Result<None> D3D11Renderer::Render(
     compConstants.EnableTonemapping = static_cast<std::int32_t>(settings.Tonemapping);
     compConstants.OutputSrgb = static_cast<std::int32_t>(settings.Output);
 
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    const HRESULT mapHr = Impl_->Context->Map(
-        Impl_->StarSplatCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
-    if (FAILED(mapHr) || mapped.pData == nullptr)
+    auto starCbMap = UploadConstantBuffer(
+        Impl_->Context, Impl_->StarSplatCB.Get(), &constants, sizeof(constants), "starSplatCB");
+    if (starCbMap.HasError())
     {
-        return Result<None>::Failure(MakeHResultError(
-            FAILED(mapHr) ? mapHr : E_FAIL,
-            "constantBuffer",
-            "D3D11Renderer::Render failed to map star splat constant buffer"));
+        return starCbMap;
     }
-    std::memcpy(mapped.pData, &constants, sizeof(constants));
-    Impl_->Context->Unmap(Impl_->StarSplatCB.Get(), 0);
-
-    D3D11_MAPPED_SUBRESOURCE compMapped{};
-    const HRESULT compMapHr = Impl_->Context->Map(
-        Impl_->CompositeCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &compMapped);
-    if (FAILED(compMapHr) || compMapped.pData == nullptr)
+    auto compCbMap = UploadConstantBuffer(
+        Impl_->Context, Impl_->CompositeCB.Get(), &compConstants, sizeof(compConstants), "compositeCB");
+    if (compCbMap.HasError())
     {
-        return Result<None>::Failure(MakeHResultError(
-            FAILED(compMapHr) ? compMapHr : E_FAIL,
-            "constantBuffer",
-            "D3D11Renderer::Render failed to map classic composite constant buffer"));
+        return compCbMap;
     }
-    std::memcpy(compMapped.pData, &compConstants, sizeof(compConstants));
-    Impl_->Context->Unmap(Impl_->CompositeCB.Get(), 0);
 
     const D3D11_VIEWPORT viewport{0.0F, 0.0F, targetW, targetH, 0.0F, 1.0F};
     const float blendFactor[4] = {1.0F, 1.0F, 1.0F, 1.0F};
@@ -721,25 +848,135 @@ Result<None> D3D11Renderer::Render(
     Impl_->Context->VSSetShaderResources(0, 1, &catalogSrv);
     Impl_->Context->DrawInstanced(6, Impl_->CatalogCount, 0, 0);
 
-    // Pass 2: classic composite from HDR SRV onto caller RTV with additive RGB and alpha write off.
     ID3D11RenderTargetView* callerRtv = target.Rtv;
-    Impl_->Context->OMSetRenderTargets(1, &callerRtv, nullptr);
     ID3D11ShaderResourceView* hdrSrv = Impl_->HdrTarget.Srv.Get();
-    Impl_->Context->PSSetShaderResources(0, 1, &hdrSrv);
     ID3D11Buffer* compCb = Impl_->CompositeCB.Get();
-    Impl_->Context->PSSetConstantBuffers(0, 1, &compCb);
     ID3D11SamplerState* linearSampler = Impl_->LinearSampler.Get();
-    Impl_->Context->PSSetSamplers(0, 1, &linearSampler);
-    Impl_->Context->OMSetBlendState(Impl_->CompositeBlend.Get(), blendFactor, 0xFFFFFFFFU);
-    Impl_->Context->OMSetDepthStencilState(Impl_->DepthStencil.Get(), 0);
-    Impl_->Context->RSSetState(Impl_->Rasterizer.Get());
-    Impl_->Context->IASetInputLayout(nullptr);
-    Impl_->Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11Buffer* nullVsCb = nullptr;
-    Impl_->Context->VSSetConstantBuffers(0, 1, &nullVsCb);
-    Impl_->Context->VSSetShader(Impl_->FullscreenVS.Get(), nullptr, 0);
-    Impl_->Context->PSSetShader(Impl_->ClassicCompositePS.Get(), nullptr, 0);
-    Impl_->Context->Draw(3, 0);
+
+    if (settings.Bloom == BloomMode::Classic)
+    {
+        // Classic composite from HDR SRV onto caller RTV with additive RGB and alpha write off.
+        Impl_->Context->OMSetRenderTargets(1, &callerRtv, nullptr);
+        Impl_->Context->PSSetShaderResources(0, 1, &hdrSrv);
+        Impl_->Context->PSSetConstantBuffers(0, 1, &compCb);
+        Impl_->Context->PSSetSamplers(0, 1, &linearSampler);
+        Impl_->Context->OMSetBlendState(Impl_->CompositeBlend.Get(), blendFactor, 0xFFFFFFFFU);
+        Impl_->Context->OMSetDepthStencilState(Impl_->DepthStencil.Get(), 0);
+        Impl_->Context->RSSetState(Impl_->Rasterizer.Get());
+        Impl_->Context->IASetInputLayout(nullptr);
+        Impl_->Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        Impl_->Context->VSSetConstantBuffers(0, 1, &nullVsCb);
+        Impl_->Context->VSSetShader(Impl_->FullscreenVS.Get(), nullptr, 0);
+        Impl_->Context->PSSetShader(Impl_->ClassicCompositePS.Get(), nullptr, 0);
+        Impl_->Context->Draw(3, 0);
+    }
+    else if (settings.Bloom == BloomMode::SoftHdr)
+    {
+        const std::uint32_t halfW = Impl_->SoftTempTarget.Texture != nullptr ? Impl_->AllocatedHdrWidth / 2U : 0U;
+        const std::uint32_t halfH = Impl_->AllocatedHdrHeight / 2U;
+        const std::uint32_t hw = (halfW == 0U) ? 1U : halfW;
+        const std::uint32_t hh = (halfH == 0U) ? 1U : halfH;
+        const float halfWf = static_cast<float>(hw);
+        const float halfHf = static_cast<float>(hh);
+        const D3D11_VIEWPORT halfViewport{0.0F, 0.0F, halfWf, halfHf, 0.0F, 1.0F};
+        ID3D11ShaderResourceView* nullSrv = nullptr;
+        ID3D11ShaderResourceView* softTempSrv = Impl_->SoftTempTarget.Srv.Get();
+        ID3D11ShaderResourceView* softBlurSrv = Impl_->SoftBlurTarget.Srv.Get();
+        ID3D11ShaderResourceView* fullBloomSrv = Impl_->SoftFullBloomTarget.Srv.Get();
+
+        Impl_->Context->OMSetDepthStencilState(Impl_->DepthStencil.Get(), 0);
+        Impl_->Context->RSSetState(Impl_->Rasterizer.Get());
+        Impl_->Context->IASetInputLayout(nullptr);
+        Impl_->Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        Impl_->Context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+        Impl_->Context->VSSetConstantBuffers(0, 1, &nullVsCb);
+        Impl_->Context->VSSetShader(Impl_->FullscreenVS.Get(), nullptr, 0);
+        Impl_->Context->PSSetSamplers(0, 1, &linearSampler);
+
+        // Stage 1: Soft prefilter + tent downsample (full HDR -> half SoftTempTarget).
+        SoftPrefilterConstantsData preConstants{};
+        preConstants.SourceSize[0] = targetW;
+        preConstants.SourceSize[1] = targetH;
+        preConstants.InvSourceSize[0] = 1.0F / targetW;
+        preConstants.InvSourceSize[1] = 1.0F / targetH;
+        preConstants.BloomThreshold = settings.BloomThreshold;
+        preConstants.BloomKnee = kSoftBloomKnee;
+        preConstants.OutputSize[0] = halfWf;
+        preConstants.OutputSize[1] = halfHf;
+        preConstants.InvOutputSize[0] = 1.0F / halfWf;
+        preConstants.InvOutputSize[1] = 1.0F / halfHf;
+        auto preMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftPrefilterCB.Get(),
+            &preConstants, sizeof(preConstants), "softPrefilterCB");
+        if (preMap.HasError()) return preMap;
+
+        Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
+        Impl_->Context->RSSetViewports(1, &halfViewport);
+        ID3D11RenderTargetView* tempRtv = Impl_->SoftTempTarget.Rtv.Get();
+        Impl_->Context->OMSetRenderTargets(1, &tempRtv, nullptr);
+        Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
+        Impl_->Context->PSSetShaderResources(0, 1, &hdrSrv);
+        ID3D11Buffer* preCb = Impl_->SoftPrefilterCB.Get();
+        Impl_->Context->PSSetConstantBuffers(0, 1, &preCb);
+        Impl_->Context->PSSetShader(Impl_->SoftPrefilterPS.Get(), nullptr, 0);
+        Impl_->Context->Draw(3, 0);
+
+        // Stage 2: Horizontal blur (half SoftTempTarget -> half SoftBlurTarget).
+        SoftBlurConstantsData blurConstants{};
+        blurConstants.TexelSize[0] = 1.0F / halfWf;
+        blurConstants.TexelSize[1] = 1.0F / halfHf;
+        blurConstants.BloomSpread = (settings.BloomIntensity / 2.0F) * kSoftSpreadScale;
+        blurConstants.Pad = 0.0F;
+        auto blurMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftBlurCB.Get(),
+            &blurConstants, sizeof(blurConstants), "softBlurCB");
+        if (blurMap.HasError()) return blurMap;
+
+        Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
+        ID3D11RenderTargetView* blurRtv = Impl_->SoftBlurTarget.Rtv.Get();
+        Impl_->Context->OMSetRenderTargets(1, &blurRtv, nullptr);
+        Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
+        Impl_->Context->PSSetShaderResources(0, 1, &softTempSrv);
+        ID3D11Buffer* blurCb = Impl_->SoftBlurCB.Get();
+        Impl_->Context->PSSetConstantBuffers(0, 1, &blurCb);
+        Impl_->Context->PSSetShader(Impl_->SoftBlurXPS.Get(), nullptr, 0);
+        Impl_->Context->Draw(3, 0);
+
+        // Stage 3: Vertical blur (half SoftBlurTarget -> half SoftTempTarget; same blur CB values).
+        Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
+        Impl_->Context->OMSetRenderTargets(1, &tempRtv, nullptr);
+        Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
+        Impl_->Context->PSSetShaderResources(0, 1, &softBlurSrv);
+        Impl_->Context->PSSetShader(Impl_->SoftBlurYPS.Get(), nullptr, 0);
+        Impl_->Context->Draw(3, 0);
+
+        // Stage 4: Upscale half blurred bloom -> full SoftFullBloomTarget via bilinear linear sampler.
+        SoftBlurConstantsData upConstants{};
+        upConstants.TexelSize[0] = 1.0F / targetW;
+        upConstants.TexelSize[1] = 1.0F / targetH;
+        upConstants.BloomSpread = 0.0F;
+        upConstants.Pad = 0.0F;
+        auto upMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftBlurCB.Get(),
+            &upConstants, sizeof(upConstants), "softUpscaleCB");
+        if (upMap.HasError()) return upMap;
+
+        Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
+        Impl_->Context->RSSetViewports(1, &viewport);
+        ID3D11RenderTargetView* fullBloomRtv = Impl_->SoftFullBloomTarget.Rtv.Get();
+        Impl_->Context->OMSetRenderTargets(1, &fullBloomRtv, nullptr);
+        Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
+        Impl_->Context->PSSetShaderResources(0, 1, &softTempSrv);
+        Impl_->Context->PSSetShader(Impl_->SoftUpscalePS.Get(), nullptr, 0);
+        Impl_->Context->Draw(3, 0);
+
+        // Stage 5: Soft composite full HDR (t0) + full upscaled bloom (t1) additively onto caller RTV.
+        Impl_->Context->OMSetRenderTargets(1, &callerRtv, nullptr);
+        ID3D11ShaderResourceView* softCompositeSrvs[2] = {hdrSrv, fullBloomSrv};
+        Impl_->Context->PSSetShaderResources(0, 2, softCompositeSrvs);
+        Impl_->Context->PSSetConstantBuffers(0, 1, &compCb);
+        Impl_->Context->OMSetBlendState(Impl_->CompositeBlend.Get(), blendFactor, 0xFFFFFFFFU);
+        Impl_->Context->PSSetShader(Impl_->SoftCompositePS.Get(), nullptr, 0);
+        Impl_->Context->Draw(3, 0);
+    }
 
     const HRESULT removedHr = Impl_->Device->GetDeviceRemovedReason();
     if (FAILED(removedHr))
