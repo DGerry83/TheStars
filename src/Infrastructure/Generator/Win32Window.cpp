@@ -1,4 +1,5 @@
 #include "Win32Window.h"
+#include "Win32InputRouter.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -106,6 +107,7 @@ struct Win32Window::Impl
     ImGuiContext* GuiContext = nullptr;
     ImGuiContext* PreviousGuiContext = nullptr;
     ImGuiIO* Io = nullptr;
+    Win32InputRouter* InputRouter = nullptr;
     bool Win32BackendInitialized = false;
     bool Dx11BackendInitialized = false;
     bool FrameInProgress = false;
@@ -142,6 +144,15 @@ struct Win32Window::Impl
             if (handled != 0)
             {
                 return handled;
+            }
+        }
+
+        if (self != nullptr && self->InputRouter != nullptr)
+        {
+            const std::intptr_t inputHandled = self->InputRouter->HandleWindowMessage(msg, wParam, lParam);
+            if (inputHandled != 0)
+            {
+                return static_cast<LRESULT>(inputHandled);
             }
         }
 
@@ -556,6 +567,14 @@ float Win32Window::DpiScale() const noexcept
     return static_cast<float>(GetDpiForWindow(Impl_->Window)) / 96.0F;
 }
 
+void Win32Window::SetInputRouter(Win32InputRouter* router) noexcept
+{
+    if (Impl_ != nullptr)
+    {
+        Impl_->InputRouter = router;
+    }
+}
+
 bool Win32Window::PumpMessages() noexcept
 {
     if (Impl_ == nullptr || Impl_->Closed || Impl_->ShutdownDone)
@@ -648,6 +667,12 @@ void Win32Window::Shutdown() noexcept
     if (Impl_->ShutdownDone)
     {
         return;
+    }
+
+    Impl_->InputRouter = nullptr;
+    if (Impl_->Window != nullptr && GetCapture() == Impl_->Window)
+    {
+        ReleaseCapture();
     }
 
     if (Impl_->FrameInProgress && Impl_->GuiContext != nullptr)

@@ -1,0 +1,80 @@
+{
+  "$id": "https://github.com/DGerry83/TheStars/assets/config/settings.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Version 1 application settings. Only schemaVersion is required; every other root preference key defaults to the listed default when omitted. Window client minimums are 1024x640; settings panel width range is 320-520. Empty export.outputFolder means unset (composition uses last-used or Documents/TheStars/Exports). Unsupported schema versions are rejected.",
+  "properties": {
+    "application.uiScale": {
+      "default": 100,
+      "enum": [
+        100,
+        125,
+        150,
+        200
+      ],
+      "type": "integer"
+    },
+    "application.vsync": {
+      "default": true,
+      "type": "boolean"
+    },
+    "export.faceSize": {
+      "default": 1024,
+      "enum": [
+        256,
+        512,
+        1024,
+        2048,
+        4096
+      ],
+      "type": "integer"
+    },
+    "export.format": {
+      "default": 0,
+      "enum": [
+        0
+      ],
+      "type": "integer"
+    },
+    "export.includeRecipe": {
+      "default": true,
+      "type": "boolean"
+    },
+    "export.outputFolder": {
+      "default": "",
+      "type": "string"
+    },
+    "performance.gpuTimings": {
+      "default": true,
+      "type": "boolean"
+    },
+    "schemaVersion": {
+      "const": 1,
+      "default": 1,
+      "type": "integer"
+    },
+    "window.clientHeight": {
+      "default": 900,
+      "maximum": 16384,
+      "minimum": 640,
+      "type": "integer"
+    },
+    "window.clientWidth": {
+      "default": 1600,
+      "maximum": 16384,
+      "minimum": 1024,
+      "type": "integer"
+    },
+    "window.settingsPanelWidth": {
+      "default": 380,
+      "maximum": 520,
+      "minimum": 320,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schemaVersion"
+  ],
+  "title": "TheStars Application Settings",
+  "type": "object"
+}

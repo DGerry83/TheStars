@@ -17,6 +17,8 @@ struct ImGuiContext;
 
 namespace TheStars
 {
+class Win32InputRouter;
+
 class Win32Window final
 {
 public:
@@ -43,6 +45,7 @@ public:
     std::uint32_t ClientHeight() const noexcept;
     float DpiScale() const noexcept;
 
+    void SetInputRouter(Win32InputRouter* router) noexcept;
     bool PumpMessages() noexcept;
     void BeginFrame();
     Result<None> EndFrame(bool vsync);

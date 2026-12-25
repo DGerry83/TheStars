@@ -1,0 +1,13 @@
+{
+  "application.uiScale": 100,
+  "application.vsync": true,
+  "export.faceSize": 1024,
+  "export.format": 0,
+  "export.includeRecipe": true,
+  "export.outputFolder": "",
+  "performance.gpuTimings": true,
+  "schemaVersion": 1,
+  "window.clientHeight": 900,
+  "window.clientWidth": 1600,
+  "window.settingsPanelWidth": 380
+}

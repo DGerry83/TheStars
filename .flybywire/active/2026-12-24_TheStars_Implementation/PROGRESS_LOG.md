@@ -34,7 +34,10 @@
 | C27 | Done | Core Image.h, IImageEncoder, WicImageEncoder, 180-check tests; IMP-C27 | Debug/Release CTest 21/21; 20/20 repeats; atomic PNG/COM/failure audits passed; Core/D3D11 WIC-free | G3: PASS; G6: PASS | PNG encoder complete; C28 export workflow next |
 | C28 | Done | Export interface/adapter/coordinator and 158-check tests; real six-PNG/recipe export; IMP-C28 | Debug/Release CTest 22/22; real export deterministic; overwrite/state/package audits passed | G3: PASS; G6: PASS; M8: PASS | M8 complete; generator C29-C34 next |
 | C29 | Done | Pinned ImGui/precompiled backend, DPI-aware Win32 shell, generator composition/CLI, shell smoke; IMP-C29 | Online/offline/preset Debug and Release CTest 23/23; interactive and repeat runs passed; native/package audits clean | G3: PASS; G6: PASS | M9 shell ready; C30-C34 build interactive generator |
-| C30-C41 | Pending | - | - | - | Continue through C36 without routine input |
+| C30 | Done | Capture-aware input router, Win32 hook, Composition camera/input smoke, 100-check tests; IMP-C30 | Combined Debug/Release CTest 27/27; 20/20 repeats; zero-allocation dispatch; interactive input/close passed | G3: PASS; G6: PASS | Input/navigation contract ready for C34 |
+| C31 | Done | 184 centralized strings, exact ImGui palette/typography/scales, UI tests; IMP-C31 | Combined Debug/Release CTest 27/27; 1070 UI checks; all-scale smoke; package audits clean | G3: PASS; G6: PASS | Visual/string contract ready for C34 |
+| C32 | Done | Settings/session values/validators/repositories/use cases, JSON schemas/defaults, tests; IMP-C32 | Combined Debug/Release CTest 27/27; 47 application + 1002 repository checks; install/schema/native audits passed | G3: PASS; G6: PASS | Versioned settings/session persistence ready for C34 |
+| C33-C41 | Pending | - | - | - | Continue through C36 without routine input |
 
 ### Blockers
 

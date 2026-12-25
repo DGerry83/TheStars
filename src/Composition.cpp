@@ -1,5 +1,7 @@
 #include "Composition.h"
 #include "Infrastructure/Generator/Win32Window.h"
+#include "Infrastructure/Generator/Win32InputRouter.h"
+#include "Infrastructure/Generator/ImGuiStyle.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -19,6 +21,7 @@
 #include "TheStars/Core/Result.h"
 #include "TheStars/D3D11/D3D11Renderer.h"
 
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <string>
@@ -243,6 +246,96 @@ bool VerifyInitialWindowProperties(const TheStars::Win32Window& window, std::str
     }
     return true;
 }
+
+std::intptr_t ClientMessageLParam(std::int32_t x, std::int32_t y) noexcept
+{
+    const auto low = static_cast<std::uint32_t>(static_cast<std::uint16_t>(x));
+    const auto high = static_cast<std::uint32_t>(static_cast<std::uint16_t>(y));
+    return static_cast<std::intptr_t>(low | (high << 16U));
+}
+
+bool VerifySmokeInputRouting(Win32Window& window, Win32InputRouter& router, std::string& failureReason)
+{
+    HWND hwnd = window.Hwnd();
+    if (router.Hwnd() != hwnd || router.IsMouseCaptured() || !router.UiVisible() ||
+        !(router.CameraState() == ViewportCameraState{}))
+    {
+        failureReason = "input router initial state mismatch";
+        return false;
+    }
+
+    SendMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, ClientMessageLParam(400, 300));
+    if (!router.IsMouseCaptured() || GetCapture() != hwnd)
+    {
+        failureReason = "RMB press did not acquire owned Win32 capture";
+        return false;
+    }
+
+    SendMessageW(hwnd, WM_MOUSEMOVE, MK_RBUTTON, ClientMessageLParam(408, 296));
+    if (std::fabs(router.CameraState().YawDegrees - 1.0F) > 1e-4F ||
+        std::fabs(router.CameraState().PitchDegrees - 0.5F) > 1e-4F)
+    {
+        failureReason = "RMB drag did not apply expected yaw/pitch delta";
+        return false;
+    }
+
+    SendMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
+    SendMessageW(hwnd, WM_RBUTTONUP, 0, ClientMessageLParam(408, 296));
+    if (router.IsMouseCaptured() || GetCapture() == hwnd)
+    {
+        failureReason = "Esc did not release Win32 mouse capture";
+        return false;
+    }
+
+    POINT screenPoint{400, 300};
+    if (ClientToScreen(hwnd, &screenPoint) == FALSE)
+    {
+        failureReason = "ClientToScreen failed for wheel smoke check";
+        return false;
+    }
+    const auto wheelWParam = static_cast<std::uintptr_t>(MAKEWPARAM(0, WHEEL_DELTA));
+    SendMessageW(hwnd, WM_MOUSEWHEEL, wheelWParam, ClientMessageLParam(screenPoint.x, screenPoint.y));
+    if (std::fabs(router.CameraState().VerticalFovDegrees - 58.0F) > 1e-4F)
+    {
+        failureReason = "wheel over viewport did not adjust FOV by expected notch";
+        return false;
+    }
+
+    SendMessageW(hwnd, WM_KEYDOWN, VK_HOME, 0);
+    if (!(router.CameraState() == ViewportCameraState{}))
+    {
+        failureReason = "Home did not reset camera defaults";
+        return false;
+    }
+
+    SendMessageW(hwnd, WM_KEYDOWN, VK_F1, 0);
+    const bool hiddenAfterF1 = !router.UiVisible();
+    SendMessageW(hwnd, WM_KEYDOWN, VK_F1, 0);
+    if (!hiddenAfterF1 || !router.UiVisible())
+    {
+        failureReason = "F1 did not toggle UI visibility twice";
+        return false;
+    }
+
+    SendMessageW(hwnd, WM_KEYDOWN, VK_LCONTROL, 0);
+    SendMessageW(hwnd, WM_KEYDOWN, 'O', 0);
+    const std::uint32_t loadActions = router.ConsumeActions();
+    const std::uint32_t afterLoadConsume = router.ConsumeActions();
+    SendMessageW(hwnd, WM_KEYUP, VK_LCONTROL, 0);
+    SendMessageW(hwnd, WM_KEYDOWN, VK_RCONTROL, 0);
+    SendMessageW(hwnd, WM_KEYDOWN, 'S', 0);
+    const std::uint32_t saveActions = router.ConsumeActions();
+    SendMessageW(hwnd, WM_KEYUP, VK_RCONTROL, 0);
+    SendMessageW(hwnd, WM_KEYDOWN, 'O', 0);
+    const std::uint32_t withoutCtrlActions = router.ConsumeActions();
+    if (loadActions != Win32InputRouter::kActionLoadCatalog || afterLoadConsume != 0U ||
+        saveActions != Win32InputRouter::kActionSaveCatalog || withoutCtrlActions != 0U)
+    {
+        failureReason = "Ctrl+O/Ctrl+S action emission or release tracking mismatch";
+        return false;
+    }
+    return true;
+}
 }
 
 namespace TheStars
@@ -272,6 +365,29 @@ int Composition::RunGenerator(bool smokeMode) const
         }
         auto window = std::move(windowResult).Value();
 
+        if (window->Context() == nullptr)
+        {
+            std::cerr << "TheStars Generator error (style.Context): window ImGui context is null\n";
+            return 1;
+        }
+        const auto fontResult = LoadGeneratorFonts(*window->Context());
+        if (!fontResult.HasValue())
+        {
+            PrintError("style.LoadFonts", fontResult.Error());
+            return 1;
+        }
+        std::uint32_t activeUiScalePercent = DefaultUiScalePercent;
+        float appliedDpiScale = window->DpiScale();
+        if (const auto styleResult = ApplyGeneratorStyle(*window->Context(), activeUiScalePercent, appliedDpiScale);
+            !styleResult.HasValue())
+        {
+            PrintError("style.ApplyInitial", styleResult.Error());
+            return 1;
+        }
+
+        Win32InputRouter inputRouter(window->Hwnd(), window->Context());
+        window->SetInputRouter(&inputRouter);
+
         auto rendererResult = D3D11Renderer::Create(window->Device(), window->ImmediateContext());
         if (!rendererResult.HasValue())
         {
@@ -280,7 +396,6 @@ int Composition::RunGenerator(bool smokeMode) const
         }
         auto renderer = std::move(rendererResult).Value();
 
-        const Camera camera{};
         const RenderSettings settings{};
         std::uint32_t allocatedWidth = 0;
         std::uint32_t allocatedHeight = 0;
@@ -288,6 +403,7 @@ int Composition::RunGenerator(bool smokeMode) const
         auto renderOneFrame = [&](bool vsync) -> bool
         {
             window->BeginFrame();
+            const Camera camera = inputRouter.CameraState().ToCamera();
             const RenderTarget target = window->Target();
             if (!target.IsValid() || target.Width != window->ClientWidth() || target.Height != window->ClientHeight())
             {
@@ -322,10 +438,39 @@ int Composition::RunGenerator(bool smokeMode) const
             return true;
         };
 
+        auto applyUiScale = [&](std::uint32_t uiScalePercent) -> bool
+        {
+            const float dpiScale = window->DpiScale();
+            const auto styleResult = ApplyGeneratorStyle(*window->Context(), uiScalePercent, dpiScale);
+            if (!styleResult.HasValue())
+            {
+                PrintError("style.Apply", styleResult.Error());
+                return false;
+            }
+            ImGui::SetCurrentContext(window->Context());
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float expectedUiFactor = static_cast<float>(uiScalePercent) / 100.0F;
+            if (style.FontSizeBase != UiFontSizePx || style.FontScaleMain != expectedUiFactor ||
+                style.FontScaleDpi != dpiScale || style.FrameBorderSize != UiBorderThicknessPx ||
+                style.WindowBorderSize != UiBorderThicknessPx)
+            {
+                std::cerr << "TheStars Generator error (style.Verify): applied ImGui style mismatch\n";
+                return false;
+            }
+            activeUiScalePercent = uiScalePercent;
+            appliedDpiScale = dpiScale;
+            return true;
+        };
+
         if (!smokeMode)
         {
             while (window->PumpMessages())
             {
+                if (window->DpiScale() != appliedDpiScale && !applyUiScale(activeUiScalePercent))
+                {
+                    return 1;
+                }
+                (void)inputRouter.ConsumeActions();
                 if (!renderOneFrame(true))
                 {
                     return 1;
@@ -362,7 +507,7 @@ int Composition::RunGenerator(bool smokeMode) const
             return 1;
         }
 
-        if (!renderOneFrame(false))
+        if (!applyUiScale(125U) || !renderOneFrame(false))
         {
             return 1;
         }
@@ -381,7 +526,7 @@ int Composition::RunGenerator(bool smokeMode) const
             return 1;
         }
 
-        if (!renderOneFrame(false))
+        if (!applyUiScale(150U) || !renderOneFrame(false))
         {
             return 1;
         }
@@ -401,7 +546,7 @@ int Composition::RunGenerator(bool smokeMode) const
             return 1;
         }
 
-        if (!renderOneFrame(false))
+        if (!applyUiScale(200U) || !renderOneFrame(false))
         {
             return 1;
         }
@@ -409,7 +554,7 @@ int Composition::RunGenerator(bool smokeMode) const
         const std::uint32_t deviceRefsAfterFrame4 = QueryComRefCount(window->Device());
         const std::uint32_t contextRefsAfterFrame4 = QueryComRefCount(window->ImmediateContext());
 
-        if (!renderOneFrame(false))
+        if (!applyUiScale(100U) || !renderOneFrame(false))
         {
             return 1;
         }
@@ -444,6 +589,12 @@ int Composition::RunGenerator(bool smokeMode) const
         if (!blackCheck.HasValue())
         {
             PrintError("smokeBlackViewport", blackCheck.Error());
+            return 1;
+        }
+
+        if (!VerifySmokeInputRouting(*window, inputRouter, failureReason))
+        {
+            std::cerr << "TheStars Generator error (smokeInputRouting): " << failureReason << '\n';
             return 1;
         }
 

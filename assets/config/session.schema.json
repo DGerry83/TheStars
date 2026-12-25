@@ -1,0 +1,318 @@
+{
+  "$id": "https://github.com/DGerry83/TheStars/assets/config/session.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Version 1 session state. Root schemaVersion and algorithmVersion must both be 1 and match recipe.algorithmVersion and recipe.settings generation.algorithmVersion. Optional root rotation defaults to {x:0,y:0,z:0} when omitted. activeCatalogPath may be empty (caller resolves fallback). Complete C18 recipe is embedded at recipe.",
+  "properties": {
+    "activeCatalogPath": {
+      "type": "string"
+    },
+    "algorithmVersion": {
+      "const": 1,
+      "type": "integer"
+    },
+    "camera": {
+      "additionalProperties": false,
+      "properties": {
+        "pitchDegrees": {
+          "type": "number"
+        },
+        "verticalFovDegrees": {
+          "maximum": 100,
+          "minimum": 20,
+          "type": "number"
+        },
+        "yawDegrees": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "pitchDegrees",
+        "verticalFovDegrees",
+        "yawDegrees"
+      ],
+      "type": "object"
+    },
+    "recipe": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithmVersion": {
+          "const": 1,
+          "type": "integer"
+        },
+        "schemaVersion": {
+          "const": 1,
+          "type": "integer"
+        },
+        "settings": {
+          "additionalProperties": false,
+          "properties": {
+            "generation.algorithmVersion": {
+              "maximum": 1,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "generation.bandBoost": {
+              "maximum": 10.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "generation.bandSharpness": {
+              "maximum": 50.0,
+              "minimum": 1.0,
+              "type": "number"
+            },
+            "generation.bulgeHeight": {
+              "maximum": 1.0,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "generation.bulgeIntensity": {
+              "maximum": 20.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "generation.bulgeNoiseScale": {
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "generation.bulgeNoiseStrength": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "generation.bulgeSoftness": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "generation.bulgeWidth": {
+              "maximum": 1.57,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "generation.clustering": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "generation.colorSaturation": {
+              "maximum": 4.0,
+              "minimum": 0.5,
+              "type": "number"
+            },
+            "generation.count": {
+              "maximum": 500000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "generation.discFalloff": {
+              "maximum": 10.0,
+              "minimum": 0.5,
+              "type": "number"
+            },
+            "generation.discFlatness": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "generation.heroCount": {
+              "maximum": 1024,
+              "minimum": 16,
+              "type": "integer"
+            },
+            "generation.magnitudeBias": {
+              "maximum": 0.5,
+              "minimum": 0.02,
+              "type": "number"
+            },
+            "generation.mainSequenceStrength": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "generation.maxMagnitude": {
+              "maximum": 12.0,
+              "minimum": 5.0,
+              "type": "number"
+            },
+            "generation.minMagnitude": {
+              "maximum": 3.0,
+              "minimum": -2.0,
+              "type": "number"
+            },
+            "generation.populationBias": {
+              "maximum": 1.0,
+              "minimum": -1.0,
+              "type": "number"
+            },
+            "generation.redGiantFrequency": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "generation.seed": {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "generation.algorithmVersion",
+            "generation.bandBoost",
+            "generation.bandSharpness",
+            "generation.bulgeHeight",
+            "generation.bulgeIntensity",
+            "generation.bulgeNoiseScale",
+            "generation.bulgeNoiseStrength",
+            "generation.bulgeSoftness",
+            "generation.bulgeWidth",
+            "generation.clustering",
+            "generation.colorSaturation",
+            "generation.count",
+            "generation.discFalloff",
+            "generation.discFlatness",
+            "generation.heroCount",
+            "generation.magnitudeBias",
+            "generation.mainSequenceStrength",
+            "generation.maxMagnitude",
+            "generation.minMagnitude",
+            "generation.populationBias",
+            "generation.redGiantFrequency",
+            "generation.seed"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "algorithmVersion",
+        "settings"
+      ],
+      "type": "object"
+    },
+    "renderSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "render.angularSigma": {
+          "maximum": 2.0,
+          "minimum": 1.0,
+          "type": "number"
+        },
+        "render.bloomIntensity": {
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "render.bloomMode": {
+          "enum": [
+            0,
+            1
+          ],
+          "type": "integer"
+        },
+        "render.bloomThreshold": {
+          "maximum": 0.1,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "render.dimmingPreview": {
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "render.exposure": {
+          "maximum": 8.0,
+          "minimum": -2.0,
+          "type": "number"
+        },
+        "render.extinctionPreview": {
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "render.legacyPixelSigma": {
+          "maximum": 4.0,
+          "minimum": 0.5,
+          "type": "number"
+        },
+        "render.outputTransform": {
+          "enum": [
+            0,
+            1
+          ],
+          "type": "integer"
+        },
+        "render.starSizeMode": {
+          "enum": [
+            0,
+            1
+          ],
+          "type": "integer"
+        },
+        "render.toneMapping": {
+          "enum": [
+            0,
+            1
+          ],
+          "type": "integer"
+        }
+      },
+      "required": [
+        "render.angularSigma",
+        "render.bloomIntensity",
+        "render.bloomMode",
+        "render.bloomThreshold",
+        "render.dimmingPreview",
+        "render.exposure",
+        "render.extinctionPreview",
+        "render.legacyPixelSigma",
+        "render.outputTransform",
+        "render.starSizeMode",
+        "render.toneMapping"
+      ],
+      "type": "object"
+    },
+    "rotation": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "maximum": 360,
+          "minimum": 0,
+          "type": "number"
+        },
+        "y": {
+          "maximum": 360,
+          "minimum": 0,
+          "type": "number"
+        },
+        "z": {
+          "maximum": 360,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "object"
+    },
+    "schemaVersion": {
+      "const": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "algorithmVersion",
+    "camera",
+    "activeCatalogPath",
+    "renderSettings",
+    "recipe"
+  ],
+  "title": "TheStars Session State",
+  "type": "object"
+}
