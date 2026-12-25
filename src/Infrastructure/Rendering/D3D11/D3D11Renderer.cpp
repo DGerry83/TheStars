@@ -1,12 +1,200 @@
 #include "TheStars/D3D11/D3D11Renderer.h"
 
+#include "D3D11RenderStateScope.h"
 #include "D3D11ResourceFactory.h"
+#include "StarSplatShaders.h"
+
+#include "Core/Rendering/CoordinateTransform.h"
+#include "Core/Rendering/StarProjection.h"
+#include "TheStars/Core/CatalogValidator.h"
+#include "TheStars/Core/SettingDescriptor.h"
 
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <cmath>
+#include <limits>
 #include <new>
+#include <numbers>
 #include <utility>
+#include <vector>
+
+namespace
+{
+using Microsoft::WRL::ComPtr;
+using namespace TheStars;
+
+struct GpuStarData
+{
+    std::uint32_t SourceId;
+    float DistancePc;
+    std::uint32_t SpectralType;
+    std::uint32_t Flags;
+    float Direction[3];
+    float ApparentMagnitude;
+    float Color[3];
+    float TemperatureK;
+};
+
+static_assert(sizeof(GpuStarData) == 48, "GpuStarData must be 48 bytes");
+static_assert(offsetof(GpuStarData, SourceId) == 0);
+static_assert(offsetof(GpuStarData, DistancePc) == 4);
+static_assert(offsetof(GpuStarData, SpectralType) == 8);
+static_assert(offsetof(GpuStarData, Flags) == 12);
+static_assert(offsetof(GpuStarData, Direction) == 16);
+static_assert(offsetof(GpuStarData, ApparentMagnitude) == 28);
+static_assert(offsetof(GpuStarData, Color) == 32);
+static_assert(offsetof(GpuStarData, TemperatureK) == 44);
+
+struct alignas(16) StarSplatConstantsData
+{
+    float CameraRight[3];
+    float Pad0;
+    float CameraUp[3];
+    float Pad1;
+    float CameraForward[3];
+    float Pad2;
+    float VerticalFovRadians;
+    float AspectRatio;
+    float TargetSize[2];
+    float Exposure;
+    std::int32_t StarSizeMode;
+    float AngularSigmaArcmin;
+    float LegacyPixelSigma;
+    float RotationX;
+    float RotationY;
+    float RotationZ;
+    std::uint32_t CatalogCount;
+};
+
+static_assert(sizeof(StarSplatConstantsData) == 96, "StarSplatConstants must be 96 bytes");
+static_assert(alignof(StarSplatConstantsData) == 16, "StarSplatConstants must be 16-byte aligned");
+static_assert(offsetof(StarSplatConstantsData, CameraRight) == 0);
+static_assert(offsetof(StarSplatConstantsData, CameraUp) == 16);
+static_assert(offsetof(StarSplatConstantsData, CameraForward) == 32);
+static_assert(offsetof(StarSplatConstantsData, VerticalFovRadians) == 48);
+static_assert(offsetof(StarSplatConstantsData, AspectRatio) == 52);
+static_assert(offsetof(StarSplatConstantsData, TargetSize) == 56);
+static_assert(offsetof(StarSplatConstantsData, Exposure) == 64);
+static_assert(offsetof(StarSplatConstantsData, StarSizeMode) == 68);
+static_assert(offsetof(StarSplatConstantsData, AngularSigmaArcmin) == 72);
+static_assert(offsetof(StarSplatConstantsData, LegacyPixelSigma) == 76);
+static_assert(offsetof(StarSplatConstantsData, RotationX) == 80);
+static_assert(offsetof(StarSplatConstantsData, CatalogCount) == 92);
+
+Error MakeInvalidInputError(const char* field, const char* message)
+{
+    Error error(ErrorCode::InvalidInput, message);
+    error.Field = field;
+    return error;
+}
+
+Error MakeHResultError(HRESULT hr, const char* field, const char* message, bool forceDeviceRemoved = false)
+{
+    const bool removed = forceDeviceRemoved || hr == DXGI_ERROR_DEVICE_REMOVED
+        || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG;
+    Error error(
+        removed ? ErrorCode::DeviceRemoved : ErrorCode::RenderInitializationFailed,
+        message);
+    error.Field = field;
+    error.PlatformCode = static_cast<std::int64_t>(hr);
+    return error;
+}
+
+Result<None> MakeInvalidSettingsResult(const char* field, const char* message)
+{
+    Error error(ErrorCode::InvalidSettings, message);
+    error.Field = field;
+    return Result<None>::Failure(std::move(error));
+}
+
+Result<None> ValidateFloatSetting(float value, const char* field)
+{
+    if (!std::isfinite(value))
+    {
+        return MakeInvalidSettingsResult(field, "Value must be finite.");
+    }
+    const SettingDescriptor* descriptor = FindSettingDescriptor(field);
+    if (descriptor == nullptr)
+    {
+        return MakeInvalidSettingsResult(field, "Setting descriptor is missing.");
+    }
+    if (value < static_cast<float>(descriptor->Minimum) || value > static_cast<float>(descriptor->Maximum))
+    {
+        return MakeInvalidSettingsResult(field, "Value is outside canonical bounds.");
+    }
+    return Result<None>::Success();
+}
+
+Result<None> ValidateEnumSetting(std::int64_t value, const char* field)
+{
+    const SettingDescriptor* descriptor = FindSettingDescriptor(field);
+    if (descriptor == nullptr)
+    {
+        return MakeInvalidSettingsResult(field, "Setting descriptor is missing.");
+    }
+    const std::size_t count = descriptor->EnumValueCount < descriptor->EnumValues.size()
+        ? descriptor->EnumValueCount
+        : descriptor->EnumValues.size();
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        if (descriptor->EnumValues[i] == value)
+        {
+            return Result<None>::Success();
+        }
+    }
+    return MakeInvalidSettingsResult(field, "Enumeration value is not supported.");
+}
+
+Result<None> ValidateCameraForRender(const Camera& camera)
+{
+    if (!camera.Right.IsFinite()) return MakeInvalidSettingsResult("camera.right", "Vector must be finite.");
+    if (!camera.Up.IsFinite()) return MakeInvalidSettingsResult("camera.up", "Vector must be finite.");
+    if (!camera.Forward.IsFinite()) return MakeInvalidSettingsResult("camera.forward", "Vector must be finite.");
+    if (!std::isfinite(camera.VerticalFovRadians))
+    {
+        return MakeInvalidSettingsResult("camera.verticalFovRadians", "Value must be finite.");
+    }
+    const double fov = static_cast<double>(camera.VerticalFovRadians);
+    if (!(fov > 0.0 && fov < std::numbers::pi_v<double>))
+    {
+        return MakeInvalidSettingsResult("camera.verticalFovRadians", "Vertical FOV must be in the open interval (0, pi).");
+    }
+    if (!camera.IsOrthonormal(1e-4F))
+    {
+        return MakeInvalidSettingsResult("camera.basis", "Camera basis must be orthonormal.");
+    }
+    return Result<None>::Success();
+}
+
+Result<None> ValidateSettingsForRender(const RenderSettings& settings)
+{
+    auto r = ValidateFloatSetting(settings.Exposure, "render.exposure");
+    if (r.HasError()) return r;
+    r = ValidateEnumSetting(static_cast<std::int64_t>(settings.SizeMode), "render.starSizeMode");
+    if (r.HasError()) return r;
+    r = ValidateFloatSetting(settings.AngularSigma, "render.angularSigma");
+    if (r.HasError()) return r;
+    r = ValidateFloatSetting(settings.LegacyPixelSigma, "render.legacyPixelSigma");
+    if (r.HasError()) return r;
+    r = ValidateFloatSetting(settings.BloomThreshold, "render.bloomThreshold");
+    if (r.HasError()) return r;
+    r = ValidateFloatSetting(settings.BloomIntensity, "render.bloomIntensity");
+    if (r.HasError()) return r;
+    r = ValidateEnumSetting(static_cast<std::int64_t>(settings.Bloom), "render.bloomMode");
+    if (r.HasError()) return r;
+    r = ValidateEnumSetting(static_cast<std::int64_t>(settings.Tonemapping), "render.toneMapping");
+    if (r.HasError()) return r;
+    r = ValidateEnumSetting(static_cast<std::int64_t>(settings.Output), "render.outputTransform");
+    if (r.HasError()) return r;
+    r = ValidateFloatSetting(settings.ExtinctionPreview, "render.extinctionPreview");
+    if (r.HasError()) return r;
+    return ValidateFloatSetting(settings.DimmingPreview, "render.dimmingPreview");
+}
+}
 
 namespace TheStars
 {
@@ -14,12 +202,30 @@ struct D3D11Renderer::Impl
 {
     ID3D11Device* Device = nullptr;
     ID3D11DeviceContext* Context = nullptr;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState> LinearSampler;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState> PointSampler;
-    Microsoft::WRL::ComPtr<ID3D11BlendState> AdditiveBlend;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState> Rasterizer;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> DepthStencil;
+    ComPtr<ID3D11SamplerState> LinearSampler;
+    ComPtr<ID3D11SamplerState> PointSampler;
+    ComPtr<ID3D11BlendState> AdditiveBlend;
+    ComPtr<ID3D11RasterizerState> Rasterizer;
+    ComPtr<ID3D11DepthStencilState> DepthStencil;
+    ComPtr<ID3D11Buffer> StarSplatCB;
+    ComPtr<ID3D11VertexShader> StarSplatVS;
+    ComPtr<ID3D11PixelShader> StarSplatPS;
+    ComPtr<ID3D11Buffer> CatalogBuffer;
+    ComPtr<ID3D11ShaderResourceView> CatalogSrv;
+    Catalog StoredCatalog;
+    EulerDegrees CatalogRotation{};
+    std::uint32_t CatalogCount = 0;
+    std::uint32_t TargetWidth = 0;
+    std::uint32_t TargetHeight = 0;
+    bool HasTargetGeometry = false;
     RenderStatistics Statistics{};
+
+    bool VisibleCountDirty = true;
+    std::uint64_t CachedVisibleCount = 0;
+    Camera LastCountCamera{};
+    RenderSettings LastCountSettings{};
+    std::uint32_t LastCountWidth = 0;
+    std::uint32_t LastCountHeight = 0;
 };
 
 D3D11Renderer::D3D11Renderer(std::unique_ptr<Impl> impl) noexcept : Impl_(std::move(impl))
@@ -34,30 +240,26 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::Create(
 {
     if (device == nullptr)
     {
-        Error error(ErrorCode::InvalidInput, "D3D11Renderer::Create requires a non-null device");
-        error.Field = "device";
-        return Result<std::unique_ptr<D3D11Renderer>>::Failure(error);
+        return Result<std::unique_ptr<D3D11Renderer>>::Failure(
+            MakeInvalidInputError("device", "D3D11Renderer::Create requires a non-null device"));
     }
     if (immediateContext == nullptr)
     {
-        Error error(ErrorCode::InvalidInput, "D3D11Renderer::Create requires a non-null immediate context");
-        error.Field = "immediateContext";
-        return Result<std::unique_ptr<D3D11Renderer>>::Failure(error);
+        return Result<std::unique_ptr<D3D11Renderer>>::Failure(MakeInvalidInputError(
+            "immediateContext", "D3D11Renderer::Create requires a non-null immediate context"));
     }
     if (immediateContext->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
     {
-        Error error(ErrorCode::InvalidInput, "D3D11Renderer::Create requires an immediate context; deferred contexts are unsupported");
-        error.Field = "immediateContext";
-        return Result<std::unique_ptr<D3D11Renderer>>::Failure(error);
+        return Result<std::unique_ptr<D3D11Renderer>>::Failure(MakeInvalidInputError(
+            "immediateContext", "D3D11Renderer::Create requires an immediate context; deferred contexts are unsupported"));
     }
 
-    Microsoft::WRL::ComPtr<ID3D11Device> contextDevice;
+    ComPtr<ID3D11Device> contextDevice;
     immediateContext->GetDevice(contextDevice.GetAddressOf());
     if (contextDevice.Get() != device)
     {
-        Error error(ErrorCode::InvalidInput, "D3D11Renderer::Create context belongs to a different device");
-        error.Field = "immediateContext";
-        return Result<std::unique_ptr<D3D11Renderer>>::Failure(error);
+        return Result<std::unique_ptr<D3D11Renderer>>::Failure(MakeInvalidInputError(
+            "immediateContext", "D3D11Renderer::Create context belongs to a different device"));
     }
 
     try
@@ -145,6 +347,35 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::Create(
         }
         impl->DepthStencil = std::move(depthResult).Value();
 
+        D3D11_BUFFER_DESC cbDesc{};
+        cbDesc.ByteWidth = sizeof(StarSplatConstantsData);
+        cbDesc.Usage = D3D11_USAGE_DYNAMIC;
+        cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        auto cbResult = D3D11ResourceFactory::CreateBuffer(
+            device, cbDesc, nullptr, "renderer.starSplatCB");
+        if (cbResult.HasError())
+        {
+            return Result<std::unique_ptr<D3D11Renderer>>::Failure(cbResult.Error());
+        }
+        impl->StarSplatCB = std::move(cbResult).Value();
+
+        auto vsResult = D3D11ResourceFactory::CreateVertexShader(
+            device, kStarSplatVertexShader, kStarSplatVertexShaderSize, "renderer.starSplatVS");
+        if (vsResult.HasError())
+        {
+            return Result<std::unique_ptr<D3D11Renderer>>::Failure(vsResult.Error());
+        }
+        impl->StarSplatVS = std::move(vsResult).Value();
+
+        auto psResult = D3D11ResourceFactory::CreatePixelShader(
+            device, kStarSplatPixelShader, kStarSplatPixelShaderSize, "renderer.starSplatPS");
+        if (psResult.HasError())
+        {
+            return Result<std::unique_ptr<D3D11Renderer>>::Failure(psResult.Error());
+        }
+        impl->StarSplatPS = std::move(psResult).Value();
+
         return Result<std::unique_ptr<D3D11Renderer>>::Success(
             std::unique_ptr<D3D11Renderer>(new D3D11Renderer(std::move(impl))));
     }
@@ -154,6 +385,263 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::Create(
         error.Field = "renderer";
         return Result<std::unique_ptr<D3D11Renderer>>::Failure(error);
     }
+}
+
+Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
+{
+    try
+    {
+        const auto report = CatalogValidator::Validate(catalog);
+        if (report.HasErrors())
+        {
+            return Result<None>::Failure(report.Errors.front());
+        }
+        if (catalog.Size() > static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)()))
+        {
+            return Result<None>::Failure(
+                MakeInvalidInputError("catalog", "Catalog star count exceeds uint32 upload limit"));
+        }
+
+        Catalog candidateCatalog = catalog;
+        const EulerDegrees candidateRotation = catalog.Metadata().Rotation;
+        const std::size_t count = candidateCatalog.Size();
+
+        ComPtr<ID3D11Buffer> newBuffer;
+        ComPtr<ID3D11ShaderResourceView> newSrv;
+        if (count > 0)
+        {
+            std::vector<GpuStarData> gpuStars(count);
+            const auto& stars = candidateCatalog.Stars();
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                const StarRecord& star = stars[i];
+                GpuStarData& dst = gpuStars[i];
+                dst.SourceId = static_cast<std::uint32_t>(star.Id.Value & 0xFFFFFFFFull);
+                dst.DistancePc = star.DistancePc.value_or(0.0F);
+                dst.SpectralType = static_cast<std::uint32_t>(star.SpectralType);
+                dst.Flags = static_cast<std::uint32_t>(star.Flags);
+                dst.Direction[0] = star.Direction.X;
+                dst.Direction[1] = star.Direction.Y;
+                dst.Direction[2] = star.Direction.Z;
+                dst.ApparentMagnitude = star.ApparentMagnitude;
+                dst.Color[0] = star.Color.R;
+                dst.Color[1] = star.Color.G;
+                dst.Color[2] = star.Color.B;
+                dst.TemperatureK = star.TemperatureK;
+            }
+
+            auto bufferResult = D3D11ResourceFactory::CreateStructuredBuffer(
+                Impl_->Device,
+                static_cast<std::uint32_t>(sizeof(GpuStarData)),
+                static_cast<std::uint32_t>(count),
+                false,
+                gpuStars.data(),
+                "catalog.buffer");
+            if (bufferResult.HasError())
+            {
+                return Result<None>::Failure(bufferResult.Error());
+            }
+            newBuffer = std::move(bufferResult).Value();
+
+            auto srvResult = D3D11ResourceFactory::CreateShaderResourceView(
+                Impl_->Device, newBuffer.Get(), nullptr, "catalog.srv");
+            if (srvResult.HasError())
+            {
+                return Result<None>::Failure(srvResult.Error());
+            }
+            newSrv = std::move(srvResult).Value();
+        }
+
+        Impl_->CatalogBuffer = std::move(newBuffer);
+        Impl_->CatalogSrv = std::move(newSrv);
+        Impl_->StoredCatalog = std::move(candidateCatalog);
+        Impl_->CatalogRotation = candidateRotation;
+        Impl_->CatalogCount = static_cast<std::uint32_t>(count);
+        Impl_->Statistics.CatalogStarCount = static_cast<std::uint64_t>(count);
+        Impl_->VisibleCountDirty = true;
+        return Result<None>::Success();
+    }
+    catch (const std::bad_alloc&)
+    {
+        Error error(ErrorCode::RenderInitializationFailed, "SetCatalog failed to allocate catalog upload storage");
+        error.Field = "catalogUpload";
+        return Result<None>::Failure(error);
+    }
+}
+
+Result<None> D3D11Renderer::ResizeTarget(std::uint32_t width, std::uint32_t height)
+{
+    if (width == 0)
+    {
+        return Result<None>::Failure(MakeInvalidInputError("width", "ResizeTarget width must be nonzero"));
+    }
+    if (height == 0)
+    {
+        return Result<None>::Failure(MakeInvalidInputError("height", "ResizeTarget height must be nonzero"));
+    }
+    Impl_->TargetWidth = width;
+    Impl_->TargetHeight = height;
+    Impl_->HasTargetGeometry = true;
+    Impl_->VisibleCountDirty = true;
+    return Result<None>::Success();
+}
+
+Result<None> D3D11Renderer::Render(
+    const Camera& camera,
+    const RenderSettings& settings,
+    const RenderTarget& target)
+{
+    D3D11RenderStateScope stateScope(Impl_->Context);
+
+    if (target.Rtv == nullptr)
+    {
+        return Result<None>::Failure(
+            MakeInvalidInputError("target.Rtv", "Render target RTV must be non-null"));
+    }
+    if (!target.IsValid() || !Impl_->HasTargetGeometry
+        || target.Width != Impl_->TargetWidth || target.Height != Impl_->TargetHeight)
+    {
+        return Result<None>::Failure(
+            MakeInvalidInputError("target", "Render target dimensions must match prior ResizeTarget dimensions"));
+    }
+
+    ComPtr<ID3D11Device> rtvDevice;
+    target.Rtv->GetDevice(rtvDevice.GetAddressOf());
+    if (rtvDevice.Get() != Impl_->Device)
+    {
+        return Result<None>::Failure(
+            MakeInvalidInputError("target.Rtv", "Render target RTV belongs to a different D3D11 device"));
+    }
+    rtvDevice.Reset();
+
+    const auto cameraValidation = ValidateCameraForRender(camera);
+    if (cameraValidation.HasError())
+    {
+        return Result<None>::Failure(cameraValidation.Error());
+    }
+    const auto settingsValidation = ValidateSettingsForRender(settings);
+    if (settingsValidation.HasError())
+    {
+        return Result<None>::Failure(settingsValidation.Error());
+    }
+
+    if (settings.Tonemapping != ToneMapping::Off)
+    {
+        return Result<None>::Failure(MakeInvalidInputError(
+            "render.toneMapping", "C21 requires ToneMapping::Off (presentation passes arrive in C23)"));
+    }
+    if (settings.Output != OutputTransform::Linear)
+    {
+        return Result<None>::Failure(MakeInvalidInputError(
+            "render.outputTransform", "C21 requires OutputTransform::Linear (output transform arrives in C23)"));
+    }
+    if (settings.Bloom == BloomMode::SoftHdr)
+    {
+        return Result<None>::Failure(MakeInvalidInputError(
+            "render.bloomMode", "C21 rejects SoftHdr bloom settings (bloom passes arrive in C23)"));
+    }
+
+    StarSplatConstantsData constants{};
+    constants.CameraRight[0] = camera.Right.X;
+    constants.CameraRight[1] = camera.Right.Y;
+    constants.CameraRight[2] = camera.Right.Z;
+    constants.CameraUp[0] = camera.Up.X;
+    constants.CameraUp[1] = camera.Up.Y;
+    constants.CameraUp[2] = camera.Up.Z;
+    constants.CameraForward[0] = camera.Forward.X;
+    constants.CameraForward[1] = camera.Forward.Y;
+    constants.CameraForward[2] = camera.Forward.Z;
+    constants.VerticalFovRadians = camera.VerticalFovRadians;
+    constants.AspectRatio = static_cast<float>(target.Width) / static_cast<float>(target.Height);
+    constants.TargetSize[0] = static_cast<float>(target.Width);
+    constants.TargetSize[1] = static_cast<float>(target.Height);
+    constants.Exposure = settings.Exposure;
+    constants.StarSizeMode = static_cast<std::int32_t>(settings.SizeMode);
+    constants.AngularSigmaArcmin = settings.AngularSigma;
+    constants.LegacyPixelSigma = settings.LegacyPixelSigma;
+    constants.RotationX = Impl_->CatalogRotation.X;
+    constants.RotationY = Impl_->CatalogRotation.Y;
+    constants.RotationZ = Impl_->CatalogRotation.Z;
+    constants.CatalogCount = Impl_->CatalogCount;
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    const HRESULT mapHr = Impl_->Context->Map(
+        Impl_->StarSplatCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+    if (FAILED(mapHr) || mapped.pData == nullptr)
+    {
+        return Result<None>::Failure(MakeHResultError(
+            FAILED(mapHr) ? mapHr : E_FAIL,
+            "constantBuffer",
+            "D3D11Renderer::Render failed to map star splat constant buffer"));
+    }
+    std::memcpy(mapped.pData, &constants, sizeof(constants));
+    Impl_->Context->Unmap(Impl_->StarSplatCB.Get(), 0);
+
+    const D3D11_VIEWPORT viewport{
+        0.0F, 0.0F,
+        static_cast<float>(target.Width), static_cast<float>(target.Height),
+        0.0F, 1.0F};
+    Impl_->Context->RSSetViewports(1, &viewport);
+
+    ID3D11RenderTargetView* rtv = target.Rtv;
+    Impl_->Context->OMSetRenderTargets(1, &rtv, nullptr);
+    const float blendFactor[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+    Impl_->Context->OMSetBlendState(Impl_->AdditiveBlend.Get(), blendFactor, 0xFFFFFFFFU);
+    Impl_->Context->OMSetDepthStencilState(Impl_->DepthStencil.Get(), 0);
+    Impl_->Context->RSSetState(Impl_->Rasterizer.Get());
+
+    Impl_->Context->IASetInputLayout(nullptr);
+    Impl_->Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    Impl_->Context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+
+    Impl_->Context->VSSetShader(Impl_->StarSplatVS.Get(), nullptr, 0);
+    Impl_->Context->PSSetShader(Impl_->StarSplatPS.Get(), nullptr, 0);
+    ID3D11Buffer* cb = Impl_->StarSplatCB.Get();
+    Impl_->Context->VSSetConstantBuffers(0, 1, &cb);
+    ID3D11ShaderResourceView* srv = Impl_->CatalogSrv.Get();
+    Impl_->Context->VSSetShaderResources(0, 1, &srv);
+
+    Impl_->Context->DrawInstanced(6, Impl_->CatalogCount, 0, 0);
+
+    const HRESULT removedHr = Impl_->Device->GetDeviceRemovedReason();
+    if (FAILED(removedHr))
+    {
+        return Result<None>::Failure(MakeHResultError(
+            removedHr, "device", "D3D11 device removed during star splat draw", true));
+    }
+
+    if (Impl_->VisibleCountDirty
+        || !(Impl_->LastCountCamera == camera)
+        || !(Impl_->LastCountSettings == settings)
+        || Impl_->LastCountWidth != target.Width
+        || Impl_->LastCountHeight != target.Height)
+    {
+        std::uint64_t visible = 0;
+        for (const StarRecord& star : Impl_->StoredCatalog.Stars())
+        {
+            const Vector3 rotated = RotateDirection(star.Direction, Impl_->CatalogRotation);
+            if (ProjectStar(rotated, camera, settings, target.Width, target.Height).IsVisible)
+            {
+                ++visible;
+            }
+        }
+        Impl_->CachedVisibleCount = visible;
+        Impl_->LastCountCamera = camera;
+        Impl_->LastCountSettings = settings;
+        Impl_->LastCountWidth = target.Width;
+        Impl_->LastCountHeight = target.Height;
+        Impl_->VisibleCountDirty = false;
+    }
+
+    Impl_->Statistics.FrameSequence += 1;
+    Impl_->Statistics.TargetWidth = target.Width;
+    Impl_->Statistics.TargetHeight = target.Height;
+    Impl_->Statistics.CatalogStarCount = Impl_->CatalogCount;
+    Impl_->Statistics.VisibleStarCount = Impl_->CachedVisibleCount;
+    Impl_->Statistics.CountsValid = true;
+
+    stateScope.Restore();
+    return Result<None>::Success();
 }
 
 RenderStatistics D3D11Renderer::GetStatistics() const noexcept

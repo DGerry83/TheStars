@@ -27,7 +27,7 @@ file(GLOB INFRASTRUCTURE_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_
 foreach(test_source IN LISTS INFRASTRUCTURE_TEST_SOURCES)
     get_filename_component(test_name "${test_source}" NAME_WE)
     add_executable("${test_name}" "${test_source}")
-    if(test_name STREQUAL "D3D11ResourceTests" AND TARGET TheStars::D3D11)
+    if(test_name MATCHES "^D3D11.*Tests$" AND TARGET TheStars::D3D11)
         target_link_libraries("${test_name}" PRIVATE TheStars::D3D11 TheStars::Core)
         target_include_directories("${test_name}" PRIVATE "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>")
     else()

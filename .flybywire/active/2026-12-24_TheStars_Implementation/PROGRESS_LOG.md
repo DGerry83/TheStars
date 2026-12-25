@@ -25,7 +25,8 @@
 | C18 | Done | Recipe repository/use cases, JSON schema/defaults, pinned dependency, TheStarsGenerate CLI, tests/docs; IMP-C18 | Debug/Release/offline CTest 16/16; 832 JSON + 18 use-case checks; default CLI 50k/128 heroes; deterministic SHA-256 `5254272d...aca81c47d`; install/external consumer passed | G3: PASS; G6: PASS | M5 complete; procedural user-test checkpoint ready |
 | C19 | Done | Public D3D11 contracts, concrete independent target, resource factory, initial renderer lifetime, WARP tests; IMP-C19 | Debug/Release CTest 17/17; 368 resource checks; refcount/rollback stable; install/external consumer passed | G3: PASS; G6: PASS | Public renderer lifecycle established; C20/C21 shader/render implementation next |
 | C20 | Done | Shader build/layout/VS/PS, generated blobs, reflection checks; C19 test-only overflow fix; IMP-C20/NOTE | Debug/Release CTest 17/17; 47/47 reflection checks each; fxc /WX zero warnings; negative builds fail correctly; dependency audit clean | G3: PASS; G6: PASS | Additive PSF shaders ready for C21; tangent-exact angular sizing locked |
-| C21-C41 | Pending | - | - | - | Continue through C22 renderer validation without user input |
+| C21 | Done | Coordinate/projection helpers, D3D11 renderer implementation, state scope, 142-check WARP tests; IMP-C21 | Debug/Release CTest 18/18; 40/40 repeats; exact state restoration; zero hot-path allocations; public external render passed | G3: PASS; G6: PASS | Additive renderer complete for Off/Linear/Classic validation; C22 real catalogs next |
+| C22-C41 | Pending | - | - | - | Continue through C22 renderer validation without user input |
 
 ### Blockers
 

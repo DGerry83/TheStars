@@ -33,7 +33,11 @@ public:
     D3D11Renderer(D3D11Renderer&&) = delete;
     D3D11Renderer& operator=(D3D11Renderer&&) = delete;
 
-    // Definitions arrive in C21 with additive star rendering.
+    // C21 linear additive path: call ResizeTarget before Render with matching RTV
+    // dimensions; SetCatalog validates/uploads explicitly (empty catalog supported,
+    // Render before SetCatalog draws zero stars). C21 requires ToneMapping::Off,
+    // OutputTransform::Linear, and BloomMode::Classic (bloom pass itself arrives in
+    // later chunks). Render never clears the target and restores touched D3D11 state.
     Result<None> SetCatalog(const Catalog& catalog);
     Result<None> ResizeTarget(std::uint32_t width, std::uint32_t height);
     Result<None> Render(
