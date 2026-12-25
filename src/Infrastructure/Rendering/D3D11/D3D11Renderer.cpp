@@ -14,6 +14,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -285,6 +286,44 @@ Result<None> ValidateSettingsForRender(const RenderSettings& settings)
     if (r.HasError()) return r;
     return ValidateFloatSetting(settings.DimmingPreview, "render.dimmingPreview");
 }
+
+constexpr std::array<std::uint32_t, 5> kCubemapFaceSizes = {256U, 512U, 1024U, 2048U, 4096U};
+
+struct CubemapFaceBasis
+{
+    Vector3 Right;
+    Vector3 Up;
+    Vector3 Forward;
+};
+
+constexpr std::array<CubemapFaceBasis, 6> kCubemapBases = {{
+    {Vector3{0.0F, 0.0F, -1.0F}, Vector3{0.0F, 1.0F, 0.0F}, Vector3{1.0F, 0.0F, 0.0F}},
+    {Vector3{0.0F, 0.0F, 1.0F}, Vector3{0.0F, 1.0F, 0.0F}, Vector3{-1.0F, 0.0F, 0.0F}},
+    {Vector3{-1.0F, 0.0F, 0.0F}, Vector3{0.0F, 0.0F, 1.0F}, Vector3{0.0F, 1.0F, 0.0F}},
+    {Vector3{1.0F, 0.0F, 0.0F}, Vector3{0.0F, 0.0F, 1.0F}, Vector3{0.0F, -1.0F, 0.0F}},
+    {Vector3{1.0F, 0.0F, 0.0F}, Vector3{0.0F, 1.0F, 0.0F}, Vector3{0.0F, 0.0F, 1.0F}},
+    {Vector3{-1.0F, 0.0F, 0.0F}, Vector3{0.0F, 1.0F, 0.0F}, Vector3{0.0F, 0.0F, -1.0F}}
+}};
+
+bool IsRemovalHResult(HRESULT hr) noexcept
+{
+    return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET
+        || hr == DXGI_ERROR_DEVICE_HUNG;
+}
+
+template <typename RestoreFn>
+class ScopeExitGuard
+{
+public:
+    explicit ScopeExitGuard(RestoreFn fn) noexcept : Fn_(std::move(fn)) {}
+    ~ScopeExitGuard() noexcept { Fn_(); }
+
+    ScopeExitGuard(const ScopeExitGuard&) = delete;
+    ScopeExitGuard& operator=(const ScopeExitGuard&) = delete;
+
+private:
+    RestoreFn Fn_;
+};
 }
 
 namespace TheStars
@@ -1095,6 +1134,205 @@ Result<None> D3D11Renderer::Render(
 
     stateScope.Restore();
     return Result<None>::Success();
+}
+
+Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
+    CubemapFace face,
+    std::uint32_t faceSize,
+    const RenderSettings& settings)
+{
+    D3D11RenderStateScope stateScope(Impl_->Context);
+    auto trackResult = [this](Error error) -> Error
+    {
+        if (error.Code == ErrorCode::DeviceRemoved)
+        {
+            Impl_->DeviceLost = true;
+            if (error.PlatformCode.has_value())
+            {
+                Impl_->DeviceLostPlatformCode = static_cast<long>(*error.PlatformCode);
+            }
+        }
+        return error;
+    };
+
+    if (Impl_->DeviceLost)
+    {
+        return Result<ImagePixels>::Failure(
+            MakeDeviceLostLatchedError(Impl_->DeviceLostPlatformCode));
+    }
+
+    const std::uint32_t faceIndex = static_cast<std::uint32_t>(face);
+    if (faceIndex >= kCubemapBases.size())
+    {
+        return Result<ImagePixels>::Failure(MakeInvalidInputError(
+            "face", "CubemapFace must be one of PositiveX..NegativeZ (0..5)"));
+    }
+
+    bool supportedSize = false;
+    for (std::uint32_t size : kCubemapFaceSizes)
+    {
+        if (size == faceSize)
+        {
+            supportedSize = true;
+            break;
+        }
+    }
+    if (!supportedSize)
+    {
+        return Result<ImagePixels>::Failure(MakeInvalidInputError(
+            "faceSize", "Cubemap face size must be 256, 512, 1024, 2048, or 4096"));
+    }
+
+    const auto settingsValidation = ValidateSettingsForRender(settings);
+    if (settingsValidation.HasError())
+    {
+        return Result<ImagePixels>::Failure(settingsValidation.Error());
+    }
+
+    try
+    {
+        RenderTargetTextureResources savedHdr = std::move(Impl_->HdrTarget);
+        RenderTargetTextureResources savedTemp = std::move(Impl_->SoftTempTarget);
+        RenderTargetTextureResources savedBlur = std::move(Impl_->SoftBlurTarget);
+        RenderTargetTextureResources savedFull = std::move(Impl_->SoftFullBloomTarget);
+        const std::uint32_t savedTargetW = Impl_->TargetWidth;
+        const std::uint32_t savedTargetH = Impl_->TargetHeight;
+        const std::uint32_t savedAllocW = Impl_->AllocatedHdrWidth;
+        const std::uint32_t savedAllocH = Impl_->AllocatedHdrHeight;
+        const bool savedHasGeometry = Impl_->HasTargetGeometry;
+        const bool savedVisibleDirty = Impl_->VisibleCountDirty;
+        const std::uint64_t savedCachedVisible = Impl_->CachedVisibleCount;
+        const Camera savedLastCamera = Impl_->LastCountCamera;
+        const RenderSettings savedLastSettings = Impl_->LastCountSettings;
+        const std::uint32_t savedLastW = Impl_->LastCountWidth;
+        const std::uint32_t savedLastH = Impl_->LastCountHeight;
+        const RenderStatistics savedStatistics = Impl_->Statistics;
+
+        ScopeExitGuard restoreViewport([&]()
+        {
+            Impl_->HdrTarget = std::move(savedHdr);
+            Impl_->SoftTempTarget = std::move(savedTemp);
+            Impl_->SoftBlurTarget = std::move(savedBlur);
+            Impl_->SoftFullBloomTarget = std::move(savedFull);
+            Impl_->TargetWidth = savedTargetW;
+            Impl_->TargetHeight = savedTargetH;
+            Impl_->AllocatedHdrWidth = savedAllocW;
+            Impl_->AllocatedHdrHeight = savedAllocH;
+            Impl_->HasTargetGeometry = savedHasGeometry;
+            Impl_->VisibleCountDirty = savedVisibleDirty;
+            Impl_->CachedVisibleCount = savedCachedVisible;
+            Impl_->LastCountCamera = savedLastCamera;
+            Impl_->LastCountSettings = savedLastSettings;
+            Impl_->LastCountWidth = savedLastW;
+            Impl_->LastCountHeight = savedLastH;
+            Impl_->Statistics = savedStatistics;
+        });
+
+        const auto resizeResult = ResizeTarget(faceSize, faceSize);
+        if (resizeResult.HasError())
+        {
+            return Result<ImagePixels>::Failure(trackResult(resizeResult.Error()));
+        }
+
+        D3D11_TEXTURE2D_DESC faceDesc{};
+        faceDesc.Width = faceSize;
+        faceDesc.Height = faceSize;
+        faceDesc.MipLevels = 1;
+        faceDesc.ArraySize = 1;
+        faceDesc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+        faceDesc.SampleDesc.Count = 1;
+        faceDesc.Usage = D3D11_USAGE_DEFAULT;
+        faceDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+        auto faceTexResult = D3D11ResourceFactory::CreateTexture2D(
+            Impl_->Device, faceDesc, nullptr, "cubemap.faceTarget");
+        if (faceTexResult.HasError())
+        {
+            return Result<ImagePixels>::Failure(trackResult(faceTexResult.Error()));
+        }
+        ComPtr<ID3D11Texture2D> faceTex = std::move(faceTexResult).Value();
+
+        auto faceRtvResult = D3D11ResourceFactory::CreateRenderTargetView(
+            Impl_->Device, faceTex.Get(), nullptr, "cubemap.faceRtv");
+        if (faceRtvResult.HasError())
+        {
+            return Result<ImagePixels>::Failure(trackResult(faceRtvResult.Error()));
+        }
+        ComPtr<ID3D11RenderTargetView> faceRtv = std::move(faceRtvResult).Value();
+
+        D3D11_TEXTURE2D_DESC stagingDesc = faceDesc;
+        stagingDesc.Usage = D3D11_USAGE_STAGING;
+        stagingDesc.BindFlags = 0;
+        stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        auto stagingResult = D3D11ResourceFactory::CreateTexture2D(
+            Impl_->Device, stagingDesc, nullptr, "cubemap.staging");
+        if (stagingResult.HasError())
+        {
+            return Result<ImagePixels>::Failure(trackResult(stagingResult.Error()));
+        }
+        ComPtr<ID3D11Texture2D> staging = std::move(stagingResult).Value();
+
+        ImagePixels image{};
+        image.Width = faceSize;
+        image.Height = faceSize;
+        image.Pixels.resize(static_cast<std::size_t>(faceSize) * static_cast<std::size_t>(faceSize) * 4U);
+
+        const float clearColor[4] = {0.0F, 0.0F, 0.0F, 1.0F};
+        Impl_->Context->ClearRenderTargetView(faceRtv.Get(), clearColor);
+
+        const CubemapFaceBasis& basis = kCubemapBases[faceIndex];
+        Camera faceCamera{};
+        faceCamera.Right = basis.Right;
+        faceCamera.Up = basis.Up;
+        faceCamera.Forward = basis.Forward;
+        faceCamera.VerticalFovRadians = std::numbers::pi_v<float> * 0.5F;
+
+        const RenderTarget faceTarget{faceRtv.Get(), faceSize, faceSize};
+        const auto renderResult = Render(faceCamera, settings, faceTarget);
+        if (renderResult.HasError())
+        {
+            return Result<ImagePixels>::Failure(trackResult(renderResult.Error()));
+        }
+
+        Impl_->Context->CopyResource(staging.Get(), faceTex.Get());
+
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        const HRESULT mapHr = Impl_->Context->Map(
+            staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+        if (FAILED(mapHr) || mapped.pData == nullptr)
+        {
+            const HRESULT reasonHr = Impl_->Device->GetDeviceRemovedReason();
+            const HRESULT codeHr = IsRemovalHResult(mapHr) ? mapHr
+                : (IsRemovalHResult(reasonHr) ? reasonHr : mapHr);
+            const HRESULT resolvedHr = FAILED(codeHr) ? codeHr : static_cast<HRESULT>(E_FAIL);
+            const bool removed = IsRemovalHResult(resolvedHr) || FAILED(reasonHr);
+            Error error(
+                removed ? ErrorCode::DeviceRemoved : ErrorCode::ReadbackFailed,
+                "Cubemap staging Map failed");
+            error.Field = "staging";
+            error.PlatformCode = static_cast<std::int64_t>(resolvedHr);
+            return Result<ImagePixels>::Failure(trackResult(std::move(error)));
+        }
+
+        const std::size_t rowBytes = static_cast<std::size_t>(faceSize) * 4U * sizeof(float);
+        for (std::uint32_t y = 0; y < faceSize; ++y)
+        {
+            const auto* src = static_cast<const std::uint8_t*>(mapped.pData)
+                + static_cast<std::size_t>(y) * mapped.RowPitch;
+            auto* dst = reinterpret_cast<std::uint8_t*>(image.Pixels.data())
+                + static_cast<std::size_t>(y) * rowBytes;
+            std::memcpy(dst, src, rowBytes);
+        }
+        Impl_->Context->Unmap(staging.Get(), 0);
+
+        return Result<ImagePixels>::Success(std::move(image));
+    }
+    catch (const std::bad_alloc&)
+    {
+        Error error(ErrorCode::ReadbackFailed, "Cubemap readback pixel buffer allocation failed");
+        error.Field = "pixels";
+        return Result<ImagePixels>::Failure(std::move(error));
+    }
 }
 
 RenderStatistics D3D11Renderer::GetStatistics() const noexcept

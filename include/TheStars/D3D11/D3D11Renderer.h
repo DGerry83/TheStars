@@ -56,6 +56,20 @@ public:
         const RenderSettings& settings,
         const RenderTarget& target);
 
+    // Explicit cubemap export on the current catalog (requires prior SetCatalog to draw stars).
+    // face is PositiveX, NegativeX, PositiveY, NegativeY, PositiveZ, NegativeZ; faceSize must be
+    // one of 256, 512, 1024, 2048, 4096. Uses a fixed 90-degree FOV square camera per face
+    // (source +Y orientation correction included) and supplied settings (catalog rotation and
+    // all presentation settings apply identically to Render). Returns top-left-origin tightly
+    // packed float RGBA pixels with RGB composited on black and opaque alpha 1.0. Export-only
+    // allocations/readback never alter current catalog, recorded viewport geometry, allocated
+    // viewport intermediates, statistics, or caller D3D11 state. Failures return stable errors
+    // with no partial image and latch DeviceRemoved like Render.
+    Result<ImagePixels> RenderCubemapFace(
+        CubemapFace face,
+        std::uint32_t faceSize,
+        const RenderSettings& settings);
+
     RenderStatistics GetStatistics() const noexcept;
 
 private:
