@@ -13,6 +13,7 @@
 #include "Infrastructure/Generation/StandardGenerationExecutor.h"
 #include "Infrastructure/Export/WicImageEncoder.h"
 #include "Infrastructure/Export/D3D11CubemapRenderer.h"
+#include "Infrastructure/Rendering/RendererStatisticsSource.h"
 #include "Core/Rendering/CoordinateTransform.h"
 
 #include "Application/Catalog/CatalogPublisher.h"
@@ -1040,6 +1041,7 @@ int Composition::RunGenerator(bool smokeMode) const
             return 1;
         }
         auto renderer = std::move(rendererResult).Value();
+        RendererStatisticsSource statisticsSource(*renderer);
         D3D11CubemapRenderer cubemapAdapter(*renderer);
         ExportCoordinator exporter(cubemapAdapter, imageEncoder, recipeRepo);
 
@@ -1628,6 +1630,10 @@ int Composition::RunGenerator(bool smokeMode) const
                 presenter.SetViewportCamera(inputRouter.CameraState());
                 lastSyncedCamera = inputRouter.CameraState();
             }
+            if ((flags & kViewActionResetStatistics) != 0U)
+            {
+                renderer->ResetStatistics();
+            }
             if ((flags & kViewActionExitRequested) != 0U)
             {
                 exitRequested = true;
@@ -1715,13 +1721,15 @@ int Composition::RunGenerator(bool smokeMode) const
             }
             const Camera baseCamera = inputRouter.CameraState().ToCamera();
             const Camera renderCamera = BuildCompensatedCamera(baseCamera, uploadedRotation, frameView.Rotation);
+            renderer->SetGpuTimingEnabled(frameView.Settings.GpuTimings);
             const auto renderResult = renderer->Render(renderCamera, lastValidRenderSettings, target);
             if (!renderResult.HasValue())
             {
                 PrintError("renderer.Render", renderResult.Error());
                 return false;
             }
-            const RenderStatistics stats = renderer->GetStatistics();
+            const RenderStatistics stats = statisticsSource.SnapshotWithCpuGeneration(
+                frameView.LastGenerationElapsedMs, frameView.LastGenerationElapsedValid);
             frameActions.Clear();
             viewUi.Draw(frameView, stats, frameActions);
             const auto endResult = window->EndFrame(vsync);

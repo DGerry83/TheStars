@@ -8,6 +8,7 @@
 #include "Infrastructure/Persistence/WindowsFileSystem.h"
 #include "Infrastructure/Rendering/D3D11/D3D11RenderStateScope.h"
 #include "Infrastructure/Rendering/D3D11/D3D11ResourceFactory.h"
+#include "Infrastructure/Rendering/RendererStatisticsSource.h"
 #include "TheStars/Core/Camera.h"
 #include "TheStars/Core/CatalogValidator.h"
 #include "TheStars/Core/Catalog.h"
@@ -1426,8 +1427,19 @@ void TestRealCatalogsAt1080p(ID3D11Device* device, ID3D11DeviceContext* context)
         Check(stats.CatalogStarCount == spec.ExpectedStars && stats.VisibleStarCount > 0
             && stats.VisibleStarCount <= spec.ExpectedStars && stats.CountsValid
             && stats.FrameSequence == expectedSeq, "real catalog statistics counts and frame sequence valid");
-        Check(!stats.FrameTimeValid && !stats.GpuTotalTimeValid && !stats.HasGpuTimings(),
-            "real catalog render leaves C37 timing validity false");
+        if (stats.FrameSequence == 1U)
+        {
+            Check(!stats.FrameTimeValid && stats.FrameTimeMs == 0.0 && !stats.HasGpuTimings()
+                      && stats.GpuTimingsFrameSequence == 0,
+                  "first-ever renderer Render leaves first-frame/deferred timing validity false");
+        }
+        else
+        {
+            Check(stats.FrameTimeValid && std::isfinite(stats.FrameTimeMs) && stats.FrameTimeMs > 0.0
+                      && stats.FramesPerSecond > 0.0 && std::isfinite(stats.FramesPerSecond)
+                      && stats.HasGpuTimings() == stats.GpuTotalTimeValid,
+                  "consecutive real catalog Render populates positive finite frame time/FPS and consistent GPU validity");
+        }
 
         Check(ReadTargetPixels(context, rtBig, pixelsA), "real catalog 1080p readback A succeeds");
         std::uint64_t nonBg = 0;
@@ -2186,8 +2198,17 @@ int main()
         TCountAllocations = false;
         Check(TAllocationCount == 0, "zero thread_local C++ heap allocations even when settings values change per frame");
         const RenderStatistics steadyStats = renderer->GetStatistics();
-        Check(!steadyStats.FrameTimeValid && !steadyStats.CpuGenerationTimeValid && !steadyStats.GpuTotalTimeValid
-            && !steadyStats.HasGpuTimings(), "C21 leaves all timing validity flags false for C37");
+        Check(steadyStats.FrameTimeValid && std::isfinite(steadyStats.FrameTimeMs)
+            && steadyStats.FrameTimeMs > 0.0 && steadyStats.FramesPerSecond > 0.0
+            && std::isfinite(steadyStats.FramesPerSecond),
+            "C37 steady-state frame time and FPS populated from positive finite intervals");
+        Check(!steadyStats.CpuGenerationTimeValid && steadyStats.CpuGenerationTimeMs == 0.0,
+            "renderer keeps CPU generation fields invalid for adapter mapping");
+        Check(steadyStats.HasGpuTimings() == steadyStats.GpuTotalTimeValid
+            && ((steadyStats.GpuTotalTimeValid && steadyStats.GpuTimingsFrameSequence > 0U
+                 && steadyStats.GpuTimingsFrameSequence <= steadyStats.FrameSequence)
+                || (!steadyStats.GpuTotalTimeValid && steadyStats.GpuTimingsFrameSequence == 0U)),
+            "C37 GPU timing validity and GpuTimingsFrameSequence consistent on WARP");
 
         ClearTarget(context.Get(), rt, bg);
         Check(renderer->Render(cam, settings, target).HasValue(), "determinism render 1");
@@ -2232,6 +2253,43 @@ int main()
         }
         context->Flush();
         Check(DeviceRefCount(device.Get()) == beforeScopedRenderer, "renderer teardown releases all internal GPU resources");
+    }
+
+    {
+        RendererStatisticsSource adapter(*renderer);
+        IRenderStatisticsSource& sourceInterface = adapter;
+        const RenderStatistics baseSnapshot = sourceInterface.Snapshot();
+        Check(baseSnapshot == renderer->GetStatistics() && !baseSnapshot.CpuGenerationTimeValid
+                  && baseSnapshot.CpuGenerationTimeMs == 0.0,
+              "IRenderStatisticsSource Snapshot matches D3D11Renderer GetStatistics with CPU fields invalid");
+        const RenderStatistics withCpu = adapter.SnapshotWithCpuGeneration(42.5, true);
+        RenderStatistics expectedCpu = baseSnapshot;
+        expectedCpu.CpuGenerationTimeMs = 42.5;
+        expectedCpu.CpuGenerationTimeValid = true;
+        Check(withCpu == expectedCpu, "RendererStatisticsSource maps valid presenter CPU generation latency into snapshot");
+        const RenderStatistics invalidCpu = adapter.SnapshotWithCpuGeneration(99.0, false);
+        Check(!invalidCpu.CpuGenerationTimeValid && invalidCpu.CpuGenerationTimeMs == 0.0
+                  && invalidCpu.GpuTotalTimeMs == baseSnapshot.GpuTotalTimeMs,
+              "RendererStatisticsSource invalid CPU flag clears CPU value without touching GPU fields");
+        Check(!MapCpuGenerationIntoStatistics(baseSnapshot, std::numeric_limits<double>::quiet_NaN(), true).CpuGenerationTimeValid
+                  && !MapCpuGenerationIntoStatistics(baseSnapshot, -1.0, true).CpuGenerationTimeValid,
+              "MapCpuGenerationIntoStatistics rejects NaN and negative CPU values");
+
+        Check(renderer->IsGpuTimingEnabled(), "D3D11Renderer GPU timing enabled by default");
+        renderer->SetGpuTimingEnabled(false);
+        Check(!renderer->IsGpuTimingEnabled() && !renderer->GetStatistics().GpuTotalTimeValid
+                  && !renderer->GetStatistics().PassGpuTimeValid[0]
+                  && renderer->GetStatistics().GpuTimingsFrameSequence == 0U
+                  && renderer->GetStatistics().GpuTotalTimeMs == 0.0,
+              "SetGpuTimingEnabled(false) immediately clears GPU validity and values");
+        renderer->SetGpuTimingEnabled(true);
+        Check(renderer->IsGpuTimingEnabled(), "SetGpuTimingEnabled(true) restores preference flag");
+        renderer->ResetStatistics();
+        Check(renderer->GetStatistics() == RenderStatistics{}, "ResetStatistics resets GetStatistics to default value");
+        Check(renderer->Render(defaultCam, settings, target).HasValue()
+                  && renderer->GetStatistics().FrameSequence == 1U
+                  && renderer->GetStatistics().FrameTimeValid == false,
+              "Render after ResetStatistics refreshes FrameSequence=1 and first-frame invalid time");
     }
 
     TestClassicPresentationAndBloom(device.Get(), context.Get());

@@ -335,6 +335,10 @@ int main()
         Check(kViewActionCancelGeneration != 0U &&
                   (kViewActionCancelGeneration & (kViewActionGenerate | kViewActionDismissError | kViewActionLoadCatalogDialog)) == 0U,
               "kViewActionCancelGeneration is a distinct non-overlapping action bit");
+        Check(kViewActionResetStatistics == (1U << 20) &&
+                  (kViewActionResetStatistics & (kViewActionCancelGeneration | kViewActionGenerate |
+                       kViewActionStartExport | kViewActionOverwriteConfirmed)) == 0U,
+              "kViewActionResetStatistics is distinct non-overlapping bit 20");
         ApplyGeneratorStyle(*context, 100, 1.0F);
         ImGuiGeneratorView runningView(fontsResult.Value(), "C:/bundled/RealSky.bin");
         runningView.SelectTab(GeneratorViewTab::Starfield);
@@ -371,6 +375,51 @@ int main()
         Check(ImGui::GetDrawData() != nullptr && ImGui::GetDrawData()->TotalVtxCount > 0 &&
                   actions.Flags == 0U && !state.CanCancel,
               "Idle state after cancel draws status.generationCancelled with Cancel disabled");
+    }
+
+    {
+        ApplyGeneratorStyle(*context, 100, 1.0F);
+        ImGuiGeneratorView perfView(fontsResult.Value(), "C:/bundled/RealSky.bin");
+        perfView.SelectTab(GeneratorViewTab::Performance);
+        GeneratorViewState state;
+        state.ActiveCatalog = realCatalog;
+        state.ActiveDisplayName = realMeta.DisplayName;
+        state.ActiveStarCount = 109400;
+        state.StatusStringId = "status.ready";
+        RenderStatistics fullStats = stats;
+        fullStats.FrameTimeValid = true;
+        fullStats.FrameTimeMs = 8.0;
+        fullStats.FramesPerSecond = 125.0;
+        fullStats.CpuGenerationTimeValid = true;
+        fullStats.CpuGenerationTimeMs = 42.5;
+        fullStats.GpuTotalTimeValid = true;
+        fullStats.GpuTotalTimeMs = 2.5;
+        for (std::size_t i = 0; i < fullStats.PassGpuTimeMs.size(); ++i)
+        {
+            fullStats.PassGpuTimeMs[i] = 0.25 + static_cast<double>(i) * 0.1;
+            fullStats.PassGpuTimeValid[i] = true;
+        }
+        for (int warmup = 0; warmup < 10; ++warmup)
+        {
+            ImGui::NewFrame();
+            GeneratorViewActions actions;
+            perfView.Draw(state, fullStats, actions);
+            ImGui::Render();
+        }
+        AllocationCount = 0;
+        TrackAllocations = true;
+        for (int frame = 0; frame < 30; ++frame)
+        {
+            ImGui::NewFrame();
+            GeneratorViewActions actions;
+            perfView.Draw(state, fullStats, actions);
+            ImGui::Render();
+            Check(actions.Flags == 0U && !actions.ApplicationSettings.has_value(),
+                  "Performance tab full valid rows + reset button emit zero actions without input");
+        }
+        TrackAllocations = false;
+        std::cout << "GeneratorViewTests performanceFullValidSteadyAllocations=" << AllocationCount << '\n';
+        Check(AllocationCount == 0, "Performance tab full valid rows steady draw has zero heap allocations over 30 frames");
     }
 
     ImGui::SetCurrentContext(context);

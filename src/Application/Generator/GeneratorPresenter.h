@@ -162,6 +162,7 @@ private:
     double GenerationProgress_ = 0.0;
     // Submission-to-owner-drain latency in milliseconds (not isolated CPU loop time or GPU time).
     double LastGenerationElapsedMs_ = 0.0;
+    bool LastGenerationElapsedValid_ = false;
 
     std::uint32_t ExportProgressCurrent_ = 0;
     std::uint32_t ExportProgressTotal_ = 0;

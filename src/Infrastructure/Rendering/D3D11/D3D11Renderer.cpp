@@ -1,6 +1,7 @@
 #include "TheStars/D3D11/D3D11Renderer.h"
 
 #include "ClassicShaders.h"
+#include "D3D11GpuTimer.h"
 #include "D3D11RenderStateScope.h"
 #include "D3D11ResourceFactory.h"
 #include "SoftHdrShaders.h"
@@ -366,6 +367,8 @@ struct D3D11Renderer::Impl
     std::uint32_t TargetHeight = 0;
     bool HasTargetGeometry = false;
     RenderStatistics Statistics{};
+    D3D11GpuTimer GpuTimer;
+    bool SuppressTiming = false;
 
     bool VisibleCountDirty = true;
     std::uint64_t CachedVisibleCount = 0;
@@ -394,11 +397,27 @@ void SetSimulatedRenderFailureForTesting(D3D11Renderer* renderer, long failureHr
         renderer->Impl_->SimulatedRenderFailureHr = failureHresult;
     }
 }
+
+Result<std::unique_ptr<D3D11Renderer>> CreateWithGpuTimerBackendForTesting(
+    ID3D11Device* device,
+    ID3D11DeviceContext* immediateContext,
+    IGpuTimerQueryBackend* timerBackend)
+{
+    return D3D11Renderer::CreateInternal(device, immediateContext, timerBackend);
+}
 }
 
 Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::Create(
     ID3D11Device* device,
     ID3D11DeviceContext* immediateContext)
+{
+    return CreateInternal(device, immediateContext, nullptr);
+}
+
+Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
+    ID3D11Device* device,
+    ID3D11DeviceContext* immediateContext,
+    IGpuTimerQueryBackend* timerBackend)
 {
     if (device == nullptr)
     {
@@ -429,6 +448,12 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::Create(
         auto impl = std::make_unique<Impl>();
         impl->Device = device;
         impl->Context = immediateContext;
+
+        auto timerInit = impl->GpuTimer.Initialize(device, immediateContext, timerBackend);
+        if (timerInit.HasError())
+        {
+            return Result<std::unique_ptr<D3D11Renderer>>::Failure(timerInit.Error());
+        }
 
         D3D11_SAMPLER_DESC linearSampler{};
         linearSampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -942,10 +967,32 @@ Result<None> D3D11Renderer::Render(
         return trackResult(compCbMap);
     }
 
+    if (!Impl_->SuppressTiming)
+    {
+        Impl_->GpuTimer.BeginFrame(settings.Bloom, Impl_->Statistics.FrameSequence + 1);
+    }
+    ScopeExitGuard timingAbortGuard([&]()
+    {
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.AbortFrameIfActive();
+        }
+    });
+    if (!Impl_->SuppressTiming && Impl_->GpuTimer.HasDeviceRemovedError())
+    {
+        const HRESULT removedHr = static_cast<HRESULT>(Impl_->GpuTimer.DeviceRemovedPlatformCode());
+        return trackResult(Result<None>::Failure(MakeHResultError(
+            removedHr, "gpuTimer", "D3D11 device removed during GPU timing query readback", true)));
+    }
+
     const D3D11_VIEWPORT viewport{0.0F, 0.0F, targetW, targetH, 0.0F, 1.0F};
     const float blendFactor[4] = {1.0F, 1.0F, 1.0F, 1.0F};
     const float hdrClearColor[4] = {0.0F, 0.0F, 0.0F, 0.0F};
 
+    if (!Impl_->SuppressTiming)
+    {
+        Impl_->GpuTimer.BeginPass(RenderPass::StarSplat);
+    }
     // Pass 1: clear internal linear HDR target (never caller RTV) and splat stars additively.
     Impl_->Context->ClearRenderTargetView(Impl_->HdrTarget.Rtv.Get(), hdrClearColor);
     Impl_->Context->RSSetViewports(1, &viewport);
@@ -964,6 +1011,10 @@ Result<None> D3D11Renderer::Render(
     ID3D11ShaderResourceView* catalogSrv = Impl_->CatalogSrv.Get();
     Impl_->Context->VSSetShaderResources(0, 1, &catalogSrv);
     Impl_->Context->DrawInstanced(6, Impl_->CatalogCount, 0, 0);
+    if (!Impl_->SuppressTiming)
+    {
+        Impl_->GpuTimer.EndPass(RenderPass::StarSplat);
+    }
 
     ID3D11RenderTargetView* callerRtv = target.Rtv;
     ID3D11ShaderResourceView* hdrSrv = Impl_->HdrTarget.Srv.Get();
@@ -986,7 +1037,15 @@ Result<None> D3D11Renderer::Render(
         Impl_->Context->VSSetConstantBuffers(0, 1, &nullVsCb);
         Impl_->Context->VSSetShader(Impl_->FullscreenVS.Get(), nullptr, 0);
         Impl_->Context->PSSetShader(Impl_->ClassicCompositePS.Get(), nullptr, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.BeginPass(RenderPass::Composite);
+        }
         Impl_->Context->Draw(3, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.EndPass(RenderPass::Composite);
+        }
     }
     else if (settings.Bloom == BloomMode::SoftHdr)
     {
@@ -1036,7 +1095,15 @@ Result<None> D3D11Renderer::Render(
         ID3D11Buffer* preCb = Impl_->SoftPrefilterCB.Get();
         Impl_->Context->PSSetConstantBuffers(0, 1, &preCb);
         Impl_->Context->PSSetShader(Impl_->SoftPrefilterPS.Get(), nullptr, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.BeginPass(RenderPass::BloomPrefilter);
+        }
         Impl_->Context->Draw(3, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.EndPass(RenderPass::BloomPrefilter);
+        }
 
         // Stage 2: Horizontal blur (half SoftTempTarget -> half SoftBlurTarget).
         SoftBlurConstantsData blurConstants{};
@@ -1056,7 +1123,15 @@ Result<None> D3D11Renderer::Render(
         ID3D11Buffer* blurCb = Impl_->SoftBlurCB.Get();
         Impl_->Context->PSSetConstantBuffers(0, 1, &blurCb);
         Impl_->Context->PSSetShader(Impl_->SoftBlurXPS.Get(), nullptr, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.BeginPass(RenderPass::HorizontalBlur);
+        }
         Impl_->Context->Draw(3, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.EndPass(RenderPass::HorizontalBlur);
+        }
 
         // Stage 3: Vertical blur (half SoftBlurTarget -> half SoftTempTarget; same blur CB values).
         Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
@@ -1064,7 +1139,15 @@ Result<None> D3D11Renderer::Render(
         Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
         Impl_->Context->PSSetShaderResources(0, 1, &softBlurSrv);
         Impl_->Context->PSSetShader(Impl_->SoftBlurYPS.Get(), nullptr, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.BeginPass(RenderPass::VerticalBlur);
+        }
         Impl_->Context->Draw(3, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.EndPass(RenderPass::VerticalBlur);
+        }
 
         // Stage 4: Upscale half blurred bloom -> full SoftFullBloomTarget via bilinear linear sampler.
         SoftBlurConstantsData upConstants{};
@@ -1083,7 +1166,15 @@ Result<None> D3D11Renderer::Render(
         Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
         Impl_->Context->PSSetShaderResources(0, 1, &softTempSrv);
         Impl_->Context->PSSetShader(Impl_->SoftUpscalePS.Get(), nullptr, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.BeginPass(RenderPass::Upscale);
+        }
         Impl_->Context->Draw(3, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.EndPass(RenderPass::Upscale);
+        }
 
         // Stage 5: Soft composite full HDR (t0) + full upscaled bloom (t1) additively onto caller RTV.
         Impl_->Context->OMSetRenderTargets(1, &callerRtv, nullptr);
@@ -1092,7 +1183,20 @@ Result<None> D3D11Renderer::Render(
         Impl_->Context->PSSetConstantBuffers(0, 1, &compCb);
         Impl_->Context->OMSetBlendState(Impl_->CompositeBlend.Get(), blendFactor, 0xFFFFFFFFU);
         Impl_->Context->PSSetShader(Impl_->SoftCompositePS.Get(), nullptr, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.BeginPass(RenderPass::Composite);
+        }
         Impl_->Context->Draw(3, 0);
+        if (!Impl_->SuppressTiming)
+        {
+            Impl_->GpuTimer.EndPass(RenderPass::Composite);
+        }
+    }
+
+    if (!Impl_->SuppressTiming)
+    {
+        Impl_->GpuTimer.EndGpuTimestamps();
     }
 
     const HRESULT removedHr = Impl_->Device->GetDeviceRemovedReason();
@@ -1131,6 +1235,11 @@ Result<None> D3D11Renderer::Render(
     Impl_->Statistics.CatalogStarCount = Impl_->CatalogCount;
     Impl_->Statistics.VisibleStarCount = Impl_->CachedVisibleCount;
     Impl_->Statistics.CountsValid = true;
+    if (!Impl_->SuppressTiming)
+    {
+        Impl_->GpuTimer.CommitFrame(true);
+        Impl_->GpuTimer.ApplyToStatistics(Impl_->Statistics);
+    }
 
     stateScope.Restore();
     return Result<None>::Success();
@@ -1226,6 +1335,12 @@ Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
             Impl_->LastCountWidth = savedLastW;
             Impl_->LastCountHeight = savedLastH;
             Impl_->Statistics = savedStatistics;
+        });
+        const bool wasTimingSuppressed = Impl_->SuppressTiming;
+        Impl_->SuppressTiming = true;
+        ScopeExitGuard timingSuppressGuard([&]()
+        {
+            Impl_->SuppressTiming = wasTimingSuppressed;
         });
 
         const auto resizeResult = ResizeTarget(faceSize, faceSize);
@@ -1338,5 +1453,22 @@ Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
 RenderStatistics D3D11Renderer::GetStatistics() const noexcept
 {
     return Impl_->Statistics;
+}
+
+void D3D11Renderer::SetGpuTimingEnabled(bool enabled) noexcept
+{
+    Impl_->GpuTimer.SetEnabled(enabled);
+    Impl_->GpuTimer.ApplyToStatistics(Impl_->Statistics);
+}
+
+bool D3D11Renderer::IsGpuTimingEnabled() const noexcept
+{
+    return Impl_->GpuTimer.IsEnabled();
+}
+
+void D3D11Renderer::ResetStatistics() noexcept
+{
+    Impl_->GpuTimer.Reset();
+    Impl_->Statistics = RenderStatistics{};
 }
 }

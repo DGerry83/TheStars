@@ -1347,8 +1347,11 @@ void ImGuiGeneratorView::DrawPerformanceTab(
     std::snprintf(buffer, sizeof(buffer), "%u x %u", stats.TargetWidth, stats.TargetHeight);
     LabelValueRow("performance.resolution", buffer, labelW);
 
-    std::snprintf(buffer, sizeof(buffer), "%.1f ms", state.LastGenerationElapsedMs);
-    LabelValueRow("performance.cpuGeneration", buffer, labelW);
+    if (stats.CpuGenerationTimeValid)
+    {
+        std::snprintf(buffer, sizeof(buffer), "%.1f ms", stats.CpuGenerationTimeMs);
+        LabelValueRow("performance.cpuGeneration", buffer, labelW);
+    }
 
     if (stats.FrameTimeValid)
     {
@@ -1393,6 +1396,14 @@ void ImGuiGeneratorView::DrawPerformanceTab(
     {
         actions.ApplicationSettings = appDraft;
     }
+
+    PushScopedId("performanceResetButton");
+    if (ImGui::Button(TextOf("performance.reset"), ImVec2(ImGui::GetContentRegionAvail().x, 0.0F)))
+    {
+        actions.Flags |= kViewActionResetStatistics;
+    }
+    DrawItemFocusOutline();
+    ImGui::PopID();
 }
 
 void ImGuiGeneratorView::DrawSettingsPanel(

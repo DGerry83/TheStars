@@ -607,6 +607,7 @@ void GeneratorPresenter::ApplyGenerationCompletion(
     Generation_ = RestingGenerationState();
     GenerationProgress_ = 1.0;
     LastGenerationElapsedMs_ = elapsedMs;
+    LastGenerationElapsedValid_ = true;
     LastError_.reset();
     StatusStringId_ = "status.generationComplete";
     const long long roundedMs = std::max(0LL, static_cast<long long>(std::llround(elapsedMs)));

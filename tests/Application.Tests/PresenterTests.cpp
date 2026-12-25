@@ -543,6 +543,8 @@ int main()
                   v0.UiVisible && v0.Notifications.empty() && !v0.LastError.has_value(),
               "Initial view state has Empty/Idle/Idle, no active catalog, default UI visible");
         Check(h.StateView.Project(*p) == v0, "Repeated GeneratorStateView::Project calls are deterministic and equal");
+        Check(!v0.LastGenerationElapsedValid && v0.LastGenerationElapsedMs == 0.0,
+              "Fresh session projects invalid CPU generation latency before any completed generation");
         Check(p->Publisher().Snapshot() == nullptr, "Initial CatalogPublisher snapshot is null");
         Check(v0.Render.SizeMode == StarSizeMode::Legacy && v0.Render.LegacyPixelSigma == 0.5F &&
                   v0.Camera.VerticalFovDegrees == 60.0F,
@@ -728,7 +730,8 @@ int main()
                   afterGen.ActiveStarCount == 128 && afterGen.ActiveHeroCount == 32 &&
                   afterGen.GenerationRequestId == firstJobId && afterGen.IsDirty && afterGen.ActiveCatalogPath.empty(),
               "Pump applies newest success snapshot, clears save path, marks dirty and returns Running->Idle");
-        Check(afterGen.GenerationProgress == 1.0 && afterGen.LastGenerationElapsedMs >= 0.0 &&
+        Check(afterGen.GenerationProgress == 1.0 && afterGen.LastGenerationElapsedValid &&
+                  afterGen.LastGenerationElapsedMs >= 0.0 &&
                   !afterGen.LastError.has_value() && !afterGen.CanCancel && afterGen.StatusStringId == "status.generationComplete" &&
                   afterGen.Notifications.back().StringId == "status.generationComplete" &&
                   afterGen.Notifications.back().Text.rfind("Generated 128 stars in ", 0) == 0,

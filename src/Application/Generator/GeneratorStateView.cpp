@@ -49,6 +49,7 @@ GeneratorViewState GeneratorStateView::Project(const GeneratorPresenter& present
     view.GenerationRequestId = presenter.GenerationRequestId_;
     view.GenerationProgress = presenter.GenerationProgress_;
     view.LastGenerationElapsedMs = presenter.LastGenerationElapsedMs_;
+    view.LastGenerationElapsedValid = presenter.LastGenerationElapsedValid_;
     view.ExportProgressCurrent = presenter.ExportProgressCurrent_;
     view.ExportProgressTotal = presenter.ExportProgressTotal_;
     view.ExportProgressFace = presenter.ExportProgressFace_;

@@ -16,10 +16,15 @@ struct ID3D11DeviceContext;
 namespace TheStars
 {
 class D3D11Renderer;
+class IGpuTimerQueryBackend;
 
 namespace Testing
 {
 void SetSimulatedRenderFailureForTesting(D3D11Renderer* renderer, long failureHresult);
+Result<std::unique_ptr<D3D11Renderer>> CreateWithGpuTimerBackendForTesting(
+    ID3D11Device* device,
+    ID3D11DeviceContext* immediateContext,
+    IGpuTimerQueryBackend* timerBackend);
 }
 
 class D3D11Renderer
@@ -70,14 +75,47 @@ public:
         std::uint32_t faceSize,
         const RenderSettings& settings);
 
+    // Owner thread only. Returns the latest published statistics value (trivially copied,
+    // zero heap allocation). Renderer populates FrameSequence, counts, and target dimensions
+    // after successful Render; CpuGenerationTimeMs/CpuGenerationTimeValid remain 0/false on
+    // the renderer (generator maps presenter latency through RendererStatisticsSource).
+    // FrameTimeMs measures the CPU-observed monotonic interval between the start-of-GPU-
+    // submission clock samples of consecutive successful Render calls (including caller
+    // work between Render calls such as present/vsync wait, UI, and catalog sync — not GPU
+    // frame time and not isolated Render-call duration); first Render after create/reset and
+    // intervals with non-finite or <= 0 dt leave FrameTimeValid=false and FramesPerSecond=0.
+    // FrameTime/FPS continue updating when GPU timing is disabled. GPU total/per-pass values
+    // come from deferred nonblocking timestamp/disjoint queries: only complete non-disjoint
+    // sets publish (GpuTotalTimeValid, per-pass PassGpuTimeValid, and GpuTimingsFrameSequence
+    // identifying the source FrameSequence of the retained GPU set). Classic marks inactive
+    // Soft passes invalid/0.0; GPU disable/unsupported/reset clears GPU values to 0/invalid.
+    // Internal RenderCubemapFace calls never alter statistics or timer/clock state.
     RenderStatistics GetStatistics() const noexcept;
+
+    // Enable/disable GPU timestamp query collection on the owner thread (default enabled).
+    // Disabling is nonblocking, drops in-flight readback tracking without draining, and
+    // clears GPU timing fields immediately; frame time/FPS and rendering continue.
+    void SetGpuTimingEnabled(bool enabled) noexcept;
+    bool IsGpuTimingEnabled() const noexcept;
+    // Nonblocking reset of timing state and statistics: GetStatistics() immediately equals
+    // RenderStatistics{} (next Render increments FrameSequence from 0 and refreshes counts
+    // and target dimensions; next successful Render is first-frame invalid for frame time).
+    void ResetStatistics() noexcept;
 
 private:
     struct Impl;
     std::unique_ptr<Impl> Impl_;
 
     explicit D3D11Renderer(std::unique_ptr<Impl> impl) noexcept;
+    static Result<std::unique_ptr<D3D11Renderer>> CreateInternal(
+        ID3D11Device* device,
+        ID3D11DeviceContext* immediateContext,
+        IGpuTimerQueryBackend* timerBackend);
 
     friend void Testing::SetSimulatedRenderFailureForTesting(D3D11Renderer* renderer, long failureHresult);
+    friend Result<std::unique_ptr<D3D11Renderer>> Testing::CreateWithGpuTimerBackendForTesting(
+        ID3D11Device* device,
+        ID3D11DeviceContext* immediateContext,
+        IGpuTimerQueryBackend* timerBackend);
 };
 }

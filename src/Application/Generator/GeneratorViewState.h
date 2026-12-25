@@ -94,6 +94,7 @@ struct GeneratorViewState
     std::uint64_t GenerationRequestId = 0;
     double GenerationProgress = 0.0;
     double LastGenerationElapsedMs = 0.0;
+    bool LastGenerationElapsedValid = false;
 
     std::uint32_t ExportProgressCurrent = 0;
     std::uint32_t ExportProgressTotal = 0;
