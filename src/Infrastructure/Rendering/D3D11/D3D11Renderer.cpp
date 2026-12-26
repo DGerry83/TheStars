@@ -190,8 +190,20 @@ Result<None> UploadConstantBuffer(
     ID3D11Buffer* buffer,
     const void* data,
     std::size_t byteCount,
-    const char* stageField)
+    const char* stageField,
+    D3D11FaultContext* faultContext = nullptr)
 {
+    if (faultContext != nullptr)
+    {
+        ++faultContext->CbMapCalls;
+        if (faultContext->CbMapFailOnCall != 0U && faultContext->CbMapCalls == faultContext->CbMapFailOnCall)
+        {
+            const HRESULT faultHr = static_cast<HRESULT>(faultContext->CbMapFailureHresult);
+            return Result<None>::Failure(MakeHResultError(
+                faultHr, stageField, "Simulated constant buffer Map failure (fault injection)"));
+        }
+    }
+
     D3D11_MAPPED_SUBRESOURCE mapped{};
     const HRESULT hr = context->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
     if (FAILED(hr) || mapped.pData == nullptr)
@@ -378,6 +390,7 @@ struct D3D11Renderer::Impl
     std::uint32_t LastCountHeight = 0;
 
     long SimulatedRenderFailureHr = 0;
+    D3D11FaultContext* FaultContext = nullptr;
     bool DeviceLost = false;
     long DeviceLostPlatformCode = 0;
 };
@@ -405,19 +418,37 @@ Result<std::unique_ptr<D3D11Renderer>> CreateWithGpuTimerBackendForTesting(
 {
     return D3D11Renderer::CreateInternal(device, immediateContext, timerBackend);
 }
+
+Result<std::unique_ptr<D3D11Renderer>> CreateWithFaultContextForTesting(
+    ID3D11Device* device,
+    ID3D11DeviceContext* immediateContext,
+    D3D11FaultContext* faultContext,
+    IGpuTimerQueryBackend* timerBackend)
+{
+    return D3D11Renderer::CreateInternal(device, immediateContext, timerBackend, faultContext);
+}
+
+void SetResourceFaultContextForTesting(D3D11Renderer* renderer, D3D11FaultContext* faultContext)
+{
+    if (renderer != nullptr && renderer->Impl_ != nullptr)
+    {
+        renderer->Impl_->FaultContext = faultContext;
+    }
+}
 }
 
 Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::Create(
     ID3D11Device* device,
     ID3D11DeviceContext* immediateContext)
 {
-    return CreateInternal(device, immediateContext, nullptr);
+    return CreateInternal(device, immediateContext, nullptr, nullptr);
 }
 
 Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
     ID3D11Device* device,
     ID3D11DeviceContext* immediateContext,
-    IGpuTimerQueryBackend* timerBackend)
+    IGpuTimerQueryBackend* timerBackend,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr)
     {
@@ -448,6 +479,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         auto impl = std::make_unique<Impl>();
         impl->Device = device;
         impl->Context = immediateContext;
+        impl->FaultContext = faultContext;
 
         auto timerInit = impl->GpuTimer.Initialize(device, immediateContext, timerBackend);
         if (timerInit.HasError())
@@ -463,7 +495,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         linearSampler.ComparisonFunc = D3D11_COMPARISON_ALWAYS;
         linearSampler.MaxLOD = D3D11_FLOAT32_MAX;
         auto linearSamplerResult = D3D11ResourceFactory::CreateSamplerState(
-            device, linearSampler, "renderer.linearSampler");
+            device, linearSampler, "renderer.linearSampler", faultContext);
         if (linearSamplerResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(linearSamplerResult.Error());
@@ -473,7 +505,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         D3D11_SAMPLER_DESC pointSampler = linearSampler;
         pointSampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
         auto pointSamplerResult = D3D11ResourceFactory::CreateSamplerState(
-            device, pointSampler, "renderer.pointSampler");
+            device, pointSampler, "renderer.pointSampler", faultContext);
         if (pointSamplerResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(pointSamplerResult.Error());
@@ -492,7 +524,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
         blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         auto blendResult = D3D11ResourceFactory::CreateBlendState(
-            device, blend, "renderer.additiveBlend");
+            device, blend, "renderer.additiveBlend", faultContext);
         if (blendResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(blendResult.Error());
@@ -504,7 +536,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         raster.CullMode = D3D11_CULL_NONE;
         raster.DepthClipEnable = TRUE;
         auto rasterResult = D3D11ResourceFactory::CreateRasterizerState(
-            device, raster, "renderer.rasterizerState");
+            device, raster, "renderer.rasterizerState", faultContext);
         if (rasterResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(rasterResult.Error());
@@ -527,7 +559,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         depth.BackFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
         depth.BackFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
         auto depthResult = D3D11ResourceFactory::CreateDepthStencilState(
-            device, depth, "renderer.depthStencilState");
+            device, depth, "renderer.depthStencilState", faultContext);
         if (depthResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(depthResult.Error());
@@ -540,7 +572,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         auto cbResult = D3D11ResourceFactory::CreateBuffer(
-            device, cbDesc, nullptr, "renderer.starSplatCB");
+            device, cbDesc, nullptr, "renderer.starSplatCB", faultContext);
         if (cbResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(cbResult.Error());
@@ -548,7 +580,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         impl->StarSplatCB = std::move(cbResult).Value();
 
         auto vsResult = D3D11ResourceFactory::CreateVertexShader(
-            device, kStarSplatVertexShader, kStarSplatVertexShaderSize, "renderer.starSplatVS");
+            device, kStarSplatVertexShader, kStarSplatVertexShaderSize, "renderer.starSplatVS", faultContext);
         if (vsResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(vsResult.Error());
@@ -556,7 +588,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         impl->StarSplatVS = std::move(vsResult).Value();
 
         auto psResult = D3D11ResourceFactory::CreatePixelShader(
-            device, kStarSplatPixelShader, kStarSplatPixelShaderSize, "renderer.starSplatPS");
+            device, kStarSplatPixelShader, kStarSplatPixelShaderSize, "renderer.starSplatPS", faultContext);
         if (psResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(psResult.Error());
@@ -576,7 +608,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         compositeBlendDesc.RenderTarget[0].RenderTargetWriteMask =
             D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
         auto compositeBlendResult = D3D11ResourceFactory::CreateBlendState(
-            device, compositeBlendDesc, "renderer.compositeBlend");
+            device, compositeBlendDesc, "renderer.compositeBlend", faultContext);
         if (compositeBlendResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(compositeBlendResult.Error());
@@ -589,7 +621,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         compositeCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         compositeCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         auto compositeCbResult = D3D11ResourceFactory::CreateBuffer(
-            device, compositeCbDesc, nullptr, "renderer.classicCompositeCB");
+            device, compositeCbDesc, nullptr, "renderer.classicCompositeCB", faultContext);
         if (compositeCbResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(compositeCbResult.Error());
@@ -597,7 +629,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         impl->CompositeCB = std::move(compositeCbResult).Value();
 
         auto fsVsResult = D3D11ResourceFactory::CreateVertexShader(
-            device, kFullscreenVertexShader, kFullscreenVertexShaderSize, "renderer.fullscreenVS");
+            device, kFullscreenVertexShader, kFullscreenVertexShaderSize, "renderer.fullscreenVS", faultContext);
         if (fsVsResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(fsVsResult.Error());
@@ -605,7 +637,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         impl->FullscreenVS = std::move(fsVsResult).Value();
 
         auto ccPsResult = D3D11ResourceFactory::CreatePixelShader(
-            device, kClassicCompositePixelShader, kClassicCompositePixelShaderSize, "renderer.classicCompositePS");
+            device, kClassicCompositePixelShader, kClassicCompositePixelShaderSize, "renderer.classicCompositePS", faultContext);
         if (ccPsResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(ccPsResult.Error());
@@ -618,7 +650,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         softPrefCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         softPrefCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         auto softPrefCbResult = D3D11ResourceFactory::CreateBuffer(
-            device, softPrefCbDesc, nullptr, "renderer.softPrefilterCB");
+            device, softPrefCbDesc, nullptr, "renderer.softPrefilterCB", faultContext);
         if (softPrefCbResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(softPrefCbResult.Error());
@@ -628,7 +660,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         D3D11_BUFFER_DESC softBlurCbDesc = softPrefCbDesc;
         softBlurCbDesc.ByteWidth = sizeof(SoftBlurConstantsData);
         auto softBlurCbResult = D3D11ResourceFactory::CreateBuffer(
-            device, softBlurCbDesc, nullptr, "renderer.softBlurCB");
+            device, softBlurCbDesc, nullptr, "renderer.softBlurCB", faultContext);
         if (softBlurCbResult.HasError())
         {
             return Result<std::unique_ptr<D3D11Renderer>>::Failure(softBlurCbResult.Error());
@@ -650,7 +682,7 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         for (int i = 0; i < 5; ++i)
         {
             auto softPsResult = D3D11ResourceFactory::CreatePixelShader(
-                device, softPsArrays[i], softPsSizes[i], softPsStages[i]);
+                device, softPsArrays[i], softPsSizes[i], softPsStages[i], faultContext);
             if (softPsResult.HasError())
             {
                 return Result<std::unique_ptr<D3D11Renderer>>::Failure(softPsResult.Error());
@@ -734,7 +766,7 @@ Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
                 static_cast<std::uint32_t>(count),
                 false,
                 gpuStars.data(),
-                "catalog.buffer");
+                "catalog.buffer", Impl_->FaultContext);
             if (bufferResult.HasError())
             {
                 return trackResult(Result<None>::Failure(bufferResult.Error()));
@@ -742,7 +774,7 @@ Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
             newBuffer = std::move(bufferResult).Value();
 
             auto srvResult = D3D11ResourceFactory::CreateShaderResourceView(
-                Impl_->Device, newBuffer.Get(), nullptr, "catalog.srv");
+                Impl_->Device, newBuffer.Get(), nullptr, "catalog.srv", Impl_->FaultContext);
             if (srvResult.HasError())
             {
                 return trackResult(Result<None>::Failure(srvResult.Error()));
@@ -769,87 +801,96 @@ Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
 
 Result<None> D3D11Renderer::ResizeTarget(std::uint32_t width, std::uint32_t height)
 {
-    if (Impl_->DeviceLost)
+    try
     {
-        return Result<None>::Failure(MakeDeviceLostLatchedError(Impl_->DeviceLostPlatformCode));
-    }
-    auto trackResult = [this](Result<None> r) -> Result<None>
-    {
-        if (r.HasError() && r.Error().Code == ErrorCode::DeviceRemoved)
+        if (Impl_->DeviceLost)
         {
-            Impl_->DeviceLost = true;
-            if (r.Error().PlatformCode.has_value())
-            {
-                Impl_->DeviceLostPlatformCode = static_cast<long>(*r.Error().PlatformCode);
-            }
+            return Result<None>::Failure(MakeDeviceLostLatchedError(Impl_->DeviceLostPlatformCode));
         }
-        return r;
-    };
-    if (width == 0)
-    {
-        return Result<None>::Failure(MakeInvalidInputError("width", "ResizeTarget width must be nonzero"));
-    }
-    if (height == 0)
-    {
-        return Result<None>::Failure(MakeInvalidInputError("height", "ResizeTarget height must be nonzero"));
-    }
-    if (Impl_->HdrTarget.Texture != nullptr
-        && Impl_->SoftTempTarget.Texture != nullptr
-        && Impl_->SoftBlurTarget.Texture != nullptr
-        && Impl_->SoftFullBloomTarget.Texture != nullptr
-        && Impl_->AllocatedHdrWidth == width && Impl_->AllocatedHdrHeight == height)
-    {
+        auto trackResult = [this](Result<None> r) -> Result<None>
+        {
+            if (r.HasError() && r.Error().Code == ErrorCode::DeviceRemoved)
+            {
+                Impl_->DeviceLost = true;
+                if (r.Error().PlatformCode.has_value())
+                {
+                    Impl_->DeviceLostPlatformCode = static_cast<long>(*r.Error().PlatformCode);
+                }
+            }
+            return r;
+        };
+        if (width == 0)
+        {
+            return Result<None>::Failure(MakeInvalidInputError("width", "ResizeTarget width must be nonzero"));
+        }
+        if (height == 0)
+        {
+            return Result<None>::Failure(MakeInvalidInputError("height", "ResizeTarget height must be nonzero"));
+        }
+        if (Impl_->HdrTarget.Texture != nullptr
+            && Impl_->SoftTempTarget.Texture != nullptr
+            && Impl_->SoftBlurTarget.Texture != nullptr
+            && Impl_->SoftFullBloomTarget.Texture != nullptr
+            && Impl_->AllocatedHdrWidth == width && Impl_->AllocatedHdrHeight == height)
+        {
+            Impl_->TargetWidth = width;
+            Impl_->TargetHeight = height;
+            Impl_->HasTargetGeometry = true;
+            Impl_->VisibleCountDirty = true;
+            return Result<None>::Success();
+        }
+
+        const std::uint32_t halfW = (width / 2U == 0U) ? 1U : (width / 2U);
+        const std::uint32_t halfH = (height / 2U == 0U) ? 1U : (height / 2U);
+
+        auto hdrResult = D3D11ResourceFactory::CreateRenderTargetTexture(
+            Impl_->Device, width, height, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.hdrTarget", Impl_->FaultContext);
+        if (hdrResult.HasError())
+        {
+            return trackResult(Result<None>::Failure(hdrResult.Error()));
+        }
+        auto tempResult = D3D11ResourceFactory::CreateRenderTargetTexture(
+            Impl_->Device, halfW, halfH, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softTempTarget", Impl_->FaultContext);
+        if (tempResult.HasError())
+        {
+            return trackResult(Result<None>::Failure(tempResult.Error()));
+        }
+        auto blurResult = D3D11ResourceFactory::CreateRenderTargetTexture(
+            Impl_->Device, halfW, halfH, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softBlurTarget", Impl_->FaultContext);
+        if (blurResult.HasError())
+        {
+            return trackResult(Result<None>::Failure(blurResult.Error()));
+        }
+        auto fullBloomResult = D3D11ResourceFactory::CreateRenderTargetTexture(
+            Impl_->Device, width, height, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softFullBloomTarget", Impl_->FaultContext);
+        if (fullBloomResult.HasError())
+        {
+            return trackResult(Result<None>::Failure(fullBloomResult.Error()));
+        }
+
+        RenderTargetTextureResources newHdr = std::move(hdrResult).Value();
+        RenderTargetTextureResources newTemp = std::move(tempResult).Value();
+        RenderTargetTextureResources newBlur = std::move(blurResult).Value();
+        RenderTargetTextureResources newFull = std::move(fullBloomResult).Value();
+
+        Impl_->HdrTarget = std::move(newHdr);
+        Impl_->SoftTempTarget = std::move(newTemp);
+        Impl_->SoftBlurTarget = std::move(newBlur);
+        Impl_->SoftFullBloomTarget = std::move(newFull);
+        Impl_->AllocatedHdrWidth = width;
+        Impl_->AllocatedHdrHeight = height;
         Impl_->TargetWidth = width;
         Impl_->TargetHeight = height;
         Impl_->HasTargetGeometry = true;
         Impl_->VisibleCountDirty = true;
         return Result<None>::Success();
     }
-
-    const std::uint32_t halfW = (width / 2U == 0U) ? 1U : (width / 2U);
-    const std::uint32_t halfH = (height / 2U == 0U) ? 1U : (height / 2U);
-
-    auto hdrResult = D3D11ResourceFactory::CreateRenderTargetTexture(
-        Impl_->Device, width, height, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.hdrTarget");
-    if (hdrResult.HasError())
+    catch (const std::bad_alloc&)
     {
-        return trackResult(Result<None>::Failure(hdrResult.Error()));
+        Error error(ErrorCode::RenderInitializationFailed, "ResizeTarget failed to allocate render target storage");
+        error.Field = "resizeTarget";
+        return Result<None>::Failure(std::move(error));
     }
-    auto tempResult = D3D11ResourceFactory::CreateRenderTargetTexture(
-        Impl_->Device, halfW, halfH, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softTempTarget");
-    if (tempResult.HasError())
-    {
-        return trackResult(Result<None>::Failure(tempResult.Error()));
-    }
-    auto blurResult = D3D11ResourceFactory::CreateRenderTargetTexture(
-        Impl_->Device, halfW, halfH, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softBlurTarget");
-    if (blurResult.HasError())
-    {
-        return trackResult(Result<None>::Failure(blurResult.Error()));
-    }
-    auto fullBloomResult = D3D11ResourceFactory::CreateRenderTargetTexture(
-        Impl_->Device, width, height, DXGI_FORMAT_R11G11B10_FLOAT, 0U, "renderer.softFullBloomTarget");
-    if (fullBloomResult.HasError())
-    {
-        return trackResult(Result<None>::Failure(fullBloomResult.Error()));
-    }
-
-    RenderTargetTextureResources newHdr = std::move(hdrResult).Value();
-    RenderTargetTextureResources newTemp = std::move(tempResult).Value();
-    RenderTargetTextureResources newBlur = std::move(blurResult).Value();
-    RenderTargetTextureResources newFull = std::move(fullBloomResult).Value();
-
-    Impl_->HdrTarget = std::move(newHdr);
-    Impl_->SoftTempTarget = std::move(newTemp);
-    Impl_->SoftBlurTarget = std::move(newBlur);
-    Impl_->SoftFullBloomTarget = std::move(newFull);
-    Impl_->AllocatedHdrWidth = width;
-    Impl_->AllocatedHdrHeight = height;
-    Impl_->TargetWidth = width;
-    Impl_->TargetHeight = height;
-    Impl_->HasTargetGeometry = true;
-    Impl_->VisibleCountDirty = true;
-    return Result<None>::Success();
 }
 
 Result<None> D3D11Renderer::Render(
@@ -955,13 +996,13 @@ Result<None> D3D11Renderer::Render(
     compConstants.OutputSrgb = static_cast<std::int32_t>(settings.Output);
 
     auto starCbMap = UploadConstantBuffer(
-        Impl_->Context, Impl_->StarSplatCB.Get(), &constants, sizeof(constants), "starSplatCB");
+        Impl_->Context, Impl_->StarSplatCB.Get(), &constants, sizeof(constants), "starSplatCB", Impl_->FaultContext);
     if (starCbMap.HasError())
     {
         return trackResult(starCbMap);
     }
     auto compCbMap = UploadConstantBuffer(
-        Impl_->Context, Impl_->CompositeCB.Get(), &compConstants, sizeof(compConstants), "compositeCB");
+        Impl_->Context, Impl_->CompositeCB.Get(), &compConstants, sizeof(compConstants), "compositeCB", Impl_->FaultContext);
     if (compCbMap.HasError())
     {
         return trackResult(compCbMap);
@@ -1083,7 +1124,7 @@ Result<None> D3D11Renderer::Render(
         preConstants.InvOutputSize[0] = 1.0F / halfWf;
         preConstants.InvOutputSize[1] = 1.0F / halfHf;
         auto preMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftPrefilterCB.Get(),
-            &preConstants, sizeof(preConstants), "softPrefilterCB");
+            &preConstants, sizeof(preConstants), "softPrefilterCB", Impl_->FaultContext);
         if (preMap.HasError()) return trackResult(preMap);
 
         Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
@@ -1112,7 +1153,7 @@ Result<None> D3D11Renderer::Render(
         blurConstants.BloomSpread = (settings.BloomIntensity / 2.0F) * kSoftSpreadScale;
         blurConstants.Pad = 0.0F;
         auto blurMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftBlurCB.Get(),
-            &blurConstants, sizeof(blurConstants), "softBlurCB");
+            &blurConstants, sizeof(blurConstants), "softBlurCB", Impl_->FaultContext);
         if (blurMap.HasError()) return trackResult(blurMap);
 
         Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
@@ -1156,7 +1197,7 @@ Result<None> D3D11Renderer::Render(
         upConstants.BloomSpread = 0.0F;
         upConstants.Pad = 0.0F;
         auto upMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftBlurCB.Get(),
-            &upConstants, sizeof(upConstants), "softUpscaleCB");
+            &upConstants, sizeof(upConstants), "softUpscaleCB", Impl_->FaultContext);
         if (upMap.HasError()) return trackResult(upMap);
 
         Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
@@ -1360,7 +1401,7 @@ Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
         faceDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
 
         auto faceTexResult = D3D11ResourceFactory::CreateTexture2D(
-            Impl_->Device, faceDesc, nullptr, "cubemap.faceTarget");
+            Impl_->Device, faceDesc, nullptr, "cubemap.faceTarget", Impl_->FaultContext);
         if (faceTexResult.HasError())
         {
             return Result<ImagePixels>::Failure(trackResult(faceTexResult.Error()));
@@ -1368,7 +1409,7 @@ Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
         ComPtr<ID3D11Texture2D> faceTex = std::move(faceTexResult).Value();
 
         auto faceRtvResult = D3D11ResourceFactory::CreateRenderTargetView(
-            Impl_->Device, faceTex.Get(), nullptr, "cubemap.faceRtv");
+            Impl_->Device, faceTex.Get(), nullptr, "cubemap.faceRtv", Impl_->FaultContext);
         if (faceRtvResult.HasError())
         {
             return Result<ImagePixels>::Failure(trackResult(faceRtvResult.Error()));
@@ -1380,7 +1421,7 @@ Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
         stagingDesc.BindFlags = 0;
         stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         auto stagingResult = D3D11ResourceFactory::CreateTexture2D(
-            Impl_->Device, stagingDesc, nullptr, "cubemap.staging");
+            Impl_->Device, stagingDesc, nullptr, "cubemap.staging", Impl_->FaultContext);
         if (stagingResult.HasError())
         {
             return Result<ImagePixels>::Failure(trackResult(stagingResult.Error()));
@@ -1412,8 +1453,22 @@ Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
         Impl_->Context->CopyResource(staging.Get(), faceTex.Get());
 
         D3D11_MAPPED_SUBRESOURCE mapped{};
-        const HRESULT mapHr = Impl_->Context->Map(
-            staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+        HRESULT mapHr = S_OK;
+        bool injectedMapFailure = false;
+        if (Impl_->FaultContext != nullptr)
+        {
+            ++Impl_->FaultContext->StagingMapCalls;
+            if (Impl_->FaultContext->StagingMapFailOnCall != 0U
+                && Impl_->FaultContext->StagingMapCalls == Impl_->FaultContext->StagingMapFailOnCall)
+            {
+                mapHr = static_cast<HRESULT>(Impl_->FaultContext->StagingMapFailureHresult);
+                injectedMapFailure = true;
+            }
+        }
+        if (!injectedMapFailure)
+        {
+            mapHr = Impl_->Context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+        }
         if (FAILED(mapHr) || mapped.pData == nullptr)
         {
             const HRESULT reasonHr = Impl_->Device->GetDeviceRemovedReason();

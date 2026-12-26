@@ -21,7 +21,7 @@ Error MakeInvalidInputError(const char* stageName, const char* reason)
     return error;
 }
 
-Error MakeCreationError(HRESULT hr, const char* stageName) noexcept
+Error MakeCreationError(HRESULT hr, const char* stageName)
 {
     const bool deviceRemoved = hr == DXGI_ERROR_DEVICE_REMOVED
         || hr == DXGI_ERROR_DEVICE_RESET
@@ -41,16 +41,34 @@ bool HasValidInitialData(const D3D11_SUBRESOURCE_DATA* initialData) noexcept
 }
 
 template <typename TInterface, typename TCreate>
-Result<ComPtr<TInterface>> FinishCreation(TCreate&& createFunc, const char* stageName)
+Result<ComPtr<TInterface>> FinishCreation(TCreate&& createFunc, const char* stageName, D3D11FaultContext* faultContext)
 {
+    bool failBefore = false;
+    bool failAfter = false;
+    HRESULT faultHr = E_FAIL;
+    if (faultContext != nullptr)
+    {
+        ++faultContext->FactoryCalls;
+        if (faultContext->FactoryFailOnCall != 0U && faultContext->FactoryCalls == faultContext->FactoryFailOnCall)
+        {
+            failBefore = !faultContext->FactoryFailAfterCreate;
+            failAfter = faultContext->FactoryFailAfterCreate;
+            faultHr = static_cast<HRESULT>(faultContext->FactoryFailureHresult);
+        }
+    }
+    if (failBefore)
+    {
+        return Result<ComPtr<TInterface>>::Failure(MakeCreationError(faultHr, stageName));
+    }
+
     TInterface* raw = nullptr;
     const HRESULT hr = createFunc(&raw);
     ComPtr<TInterface> result;
     result.Attach(raw);
-    if (FAILED(hr) || result == nullptr)
+    if (FAILED(hr) || result == nullptr || failAfter)
     {
-        return Result<ComPtr<TInterface>>::Failure(
-            MakeCreationError(FAILED(hr) ? hr : E_FAIL, stageName));
+        const HRESULT resolvedHr = FAILED(hr) ? hr : (failAfter ? faultHr : static_cast<HRESULT>(E_FAIL));
+        return Result<ComPtr<TInterface>>::Failure(MakeCreationError(resolvedHr, stageName));
     }
     return Result<ComPtr<TInterface>>::Success(std::move(result));
 }
@@ -62,7 +80,8 @@ Result<ComPtr<ID3D11Buffer>> D3D11ResourceFactory::CreateBuffer(
     ID3D11Device* device,
     const D3D11_BUFFER_DESC& desc,
     const D3D11_SUBRESOURCE_DATA* initialData,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr)
     {
@@ -88,7 +107,8 @@ Result<ComPtr<ID3D11Buffer>> D3D11ResourceFactory::CreateBuffer(
 
     return FinishCreation<ID3D11Buffer>(
         [&](ID3D11Buffer** out) { return device->CreateBuffer(&desc, initialData, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11Buffer>> D3D11ResourceFactory::CreateStructuredBuffer(
@@ -97,7 +117,8 @@ Result<ComPtr<ID3D11Buffer>> D3D11ResourceFactory::CreateStructuredBuffer(
     std::uint32_t elementCount,
     bool withUnorderedAccess,
     const void* initialData,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr)
     {
@@ -128,14 +149,15 @@ Result<ComPtr<ID3D11Buffer>> D3D11ResourceFactory::CreateStructuredBuffer(
 
     D3D11_SUBRESOURCE_DATA data{};
     data.pSysMem = initialData;
-    return CreateBuffer(device, desc, initialData != nullptr ? &data : nullptr, stageName);
+    return CreateBuffer(device, desc, initialData != nullptr ? &data : nullptr, stageName, faultContext);
 }
 
 Result<ComPtr<ID3D11Texture2D>> D3D11ResourceFactory::CreateTexture2D(
     ID3D11Device* device,
     const D3D11_TEXTURE2D_DESC& desc,
     const D3D11_SUBRESOURCE_DATA* initialData,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr)
     {
@@ -155,14 +177,16 @@ Result<ComPtr<ID3D11Texture2D>> D3D11ResourceFactory::CreateTexture2D(
 
     return FinishCreation<ID3D11Texture2D>(
         [&](ID3D11Texture2D** out) { return device->CreateTexture2D(&desc, initialData, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11RenderTargetView>> D3D11ResourceFactory::CreateRenderTargetView(
     ID3D11Device* device,
     ID3D11Resource* resource,
     const D3D11_RENDER_TARGET_VIEW_DESC* desc,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr || resource == nullptr)
     {
@@ -171,14 +195,16 @@ Result<ComPtr<ID3D11RenderTargetView>> D3D11ResourceFactory::CreateRenderTargetV
     }
     return FinishCreation<ID3D11RenderTargetView>(
         [&](ID3D11RenderTargetView** out) { return device->CreateRenderTargetView(resource, desc, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11ShaderResourceView>> D3D11ResourceFactory::CreateShaderResourceView(
     ID3D11Device* device,
     ID3D11Resource* resource,
     const D3D11_SHADER_RESOURCE_VIEW_DESC* desc,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr || resource == nullptr)
     {
@@ -187,14 +213,16 @@ Result<ComPtr<ID3D11ShaderResourceView>> D3D11ResourceFactory::CreateShaderResou
     }
     return FinishCreation<ID3D11ShaderResourceView>(
         [&](ID3D11ShaderResourceView** out) { return device->CreateShaderResourceView(resource, desc, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11UnorderedAccessView>> D3D11ResourceFactory::CreateUnorderedAccessView(
     ID3D11Device* device,
     ID3D11Resource* resource,
     const D3D11_UNORDERED_ACCESS_VIEW_DESC* desc,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr || resource == nullptr)
     {
@@ -203,13 +231,15 @@ Result<ComPtr<ID3D11UnorderedAccessView>> D3D11ResourceFactory::CreateUnorderedA
     }
     return FinishCreation<ID3D11UnorderedAccessView>(
         [&](ID3D11UnorderedAccessView** out) { return device->CreateUnorderedAccessView(resource, desc, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11BlendState>> D3D11ResourceFactory::CreateBlendState(
     ID3D11Device* device,
     const D3D11_BLEND_DESC& desc,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr)
     {
@@ -218,13 +248,15 @@ Result<ComPtr<ID3D11BlendState>> D3D11ResourceFactory::CreateBlendState(
     }
     return FinishCreation<ID3D11BlendState>(
         [&](ID3D11BlendState** out) { return device->CreateBlendState(&desc, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11RasterizerState>> D3D11ResourceFactory::CreateRasterizerState(
     ID3D11Device* device,
     const D3D11_RASTERIZER_DESC& desc,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr)
     {
@@ -233,13 +265,15 @@ Result<ComPtr<ID3D11RasterizerState>> D3D11ResourceFactory::CreateRasterizerStat
     }
     return FinishCreation<ID3D11RasterizerState>(
         [&](ID3D11RasterizerState** out) { return device->CreateRasterizerState(&desc, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11DepthStencilState>> D3D11ResourceFactory::CreateDepthStencilState(
     ID3D11Device* device,
     const D3D11_DEPTH_STENCIL_DESC& desc,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr)
     {
@@ -248,13 +282,15 @@ Result<ComPtr<ID3D11DepthStencilState>> D3D11ResourceFactory::CreateDepthStencil
     }
     return FinishCreation<ID3D11DepthStencilState>(
         [&](ID3D11DepthStencilState** out) { return device->CreateDepthStencilState(&desc, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11SamplerState>> D3D11ResourceFactory::CreateSamplerState(
     ID3D11Device* device,
     const D3D11_SAMPLER_DESC& desc,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr)
     {
@@ -263,14 +299,16 @@ Result<ComPtr<ID3D11SamplerState>> D3D11ResourceFactory::CreateSamplerState(
     }
     return FinishCreation<ID3D11SamplerState>(
         [&](ID3D11SamplerState** out) { return device->CreateSamplerState(&desc, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11VertexShader>> D3D11ResourceFactory::CreateVertexShader(
     ID3D11Device* device,
     const void* bytecode,
     std::size_t bytecodeSize,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr || bytecode == nullptr || bytecodeSize == 0)
     {
@@ -279,14 +317,16 @@ Result<ComPtr<ID3D11VertexShader>> D3D11ResourceFactory::CreateVertexShader(
     }
     return FinishCreation<ID3D11VertexShader>(
         [&](ID3D11VertexShader** out) { return device->CreateVertexShader(bytecode, bytecodeSize, nullptr, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11PixelShader>> D3D11ResourceFactory::CreatePixelShader(
     ID3D11Device* device,
     const void* bytecode,
     std::size_t bytecodeSize,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr || bytecode == nullptr || bytecodeSize == 0)
     {
@@ -295,7 +335,8 @@ Result<ComPtr<ID3D11PixelShader>> D3D11ResourceFactory::CreatePixelShader(
     }
     return FinishCreation<ID3D11PixelShader>(
         [&](ID3D11PixelShader** out) { return device->CreatePixelShader(bytecode, bytecodeSize, nullptr, out); },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<ComPtr<ID3D11InputLayout>> D3D11ResourceFactory::CreateInputLayout(
@@ -304,7 +345,8 @@ Result<ComPtr<ID3D11InputLayout>> D3D11ResourceFactory::CreateInputLayout(
     std::size_t shaderBytecodeSize,
     const D3D11_INPUT_ELEMENT_DESC* elements,
     std::size_t elementCount,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     if (device == nullptr || shaderBytecode == nullptr || shaderBytecodeSize == 0
         || elements == nullptr || elementCount == 0
@@ -323,7 +365,8 @@ Result<ComPtr<ID3D11InputLayout>> D3D11ResourceFactory::CreateInputLayout(
                 shaderBytecodeSize,
                 out);
         },
-        stageName);
+        stageName,
+        faultContext);
 }
 
 Result<RenderTargetTextureResources> D3D11ResourceFactory::CreateRenderTargetTexture(
@@ -332,7 +375,8 @@ Result<RenderTargetTextureResources> D3D11ResourceFactory::CreateRenderTargetTex
     std::uint32_t height,
     DXGI_FORMAT format,
     UINT extraBindFlags,
-    const char* stageName)
+    const char* stageName,
+    D3D11FaultContext* faultContext)
 {
     const std::string base = SafeStageName(stageName);
     if (device == nullptr || width == 0 || height == 0)
@@ -355,7 +399,7 @@ Result<RenderTargetTextureResources> D3D11ResourceFactory::CreateRenderTargetTex
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = static_cast<UINT>(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE) | extraBindFlags;
 
-    auto texture = CreateTexture2D(device, desc, nullptr, textureLabel.c_str());
+    auto texture = CreateTexture2D(device, desc, nullptr, textureLabel.c_str(), faultContext);
     if (texture.HasError())
     {
         return Result<RenderTargetTextureResources>::Failure(texture.Error());
@@ -364,14 +408,14 @@ Result<RenderTargetTextureResources> D3D11ResourceFactory::CreateRenderTargetTex
     RenderTargetTextureResources bundle;
     bundle.Texture = std::move(texture).Value();
 
-    auto rtv = CreateRenderTargetView(device, bundle.Texture.Get(), nullptr, rtvLabel.c_str());
+    auto rtv = CreateRenderTargetView(device, bundle.Texture.Get(), nullptr, rtvLabel.c_str(), faultContext);
     if (rtv.HasError())
     {
         return Result<RenderTargetTextureResources>::Failure(rtv.Error());
     }
     bundle.Rtv = std::move(rtv).Value();
 
-    auto srv = CreateShaderResourceView(device, bundle.Texture.Get(), nullptr, srvLabel.c_str());
+    auto srv = CreateShaderResourceView(device, bundle.Texture.Get(), nullptr, srvLabel.c_str(), faultContext);
     if (srv.HasError())
     {
         return Result<RenderTargetTextureResources>::Failure(srv.Error());
