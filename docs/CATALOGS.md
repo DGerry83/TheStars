@@ -313,7 +313,7 @@ CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonE
 python tools/validate_catalog.py build/user_procedural.bin
 rm -f build/user_procedural.bin
 ```
-Expected final two lines (`README.md:216-217`):
+Expected final two lines for the default recipe run above (also shown in [BUILDING.md](BUILDING.md)):
 ```text
 Generated 50000 stars to build/user_procedural.bin
 Validation passed: build/user_procedural.bin (50000 stars).
@@ -330,7 +330,7 @@ CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonE
   -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 "$CMAKE" --build build/procedural-offline --config Release --target TheStarsGenerate
 ```
-`README.md:225-228` and `tools/README.md:95-100` show nlohmann-only offline overrides — those work when the build directory already has `imgui` populated (or `FETCHCONTENT_BASE_DIR` set), whereas on a **brand-new** offline build directory `imgui` also must be supplied (or network fetch enabled once). Setting `FETCHCONTENT_FULLY_DISCONNECTED=ON` skips all download/update steps. `FETCHCONTENT_BASE_DIR=<dir>` reuses a shared `_deps` cache without re-cloning.
+`tools/README.md:107-119` and [BUILDING.md](BUILDING.md) show nlohmann-only offline overrides — those work when the build directory already has `imgui` populated (or `FETCHCONTENT_BASE_DIR` set), whereas on a **brand-new** offline build directory `imgui` also must be supplied (or network fetch enabled once). Setting `FETCHCONTENT_FULLY_DISCONNECTED=ON` skips all download/update steps. `FETCHCONTENT_BASE_DIR=<dir>` reuses a shared `_deps` cache without re-cloning.
 
 ## 5. Determinism and Reproducibility Guarantees
 

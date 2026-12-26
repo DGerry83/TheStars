@@ -28,7 +28,7 @@ TheStarsGenerator-0.1.0-win-x64/
     catalogs/                   RealSky.bin (109,400 stars) + expanded 250k/400k catalogs
     config/                     Default recipe, schemas, default settings
     data/                       Expanded source .csv.gz and verbatim license notices
-  docs/                         Five guides and docs/images/ real generator screenshots
+  docs/                         Six guides and docs/images/ real generator screenshots
   examples/MinimalD3D11/        Minimal external renderer sample sources and README
   tools/                        Python 3.11+ stdlib catalog CLIs and tools README
   README.md                     This file
@@ -109,6 +109,7 @@ A complete copy-paste `CMakeLists.txt` and `main.cpp` consumer (creates a proced
 
 ## Documentation and Example Index
 
+- [Building, dependencies, and troubleshooting](docs/BUILDING.md) — detailed source-build requirements, CMake presets, machine tool paths, offline FetchContent options, target builds, and build/test troubleshooting. (Prebuilt package usage is covered above; this guide applies when building from source.)
 - [Consumer integration guide](docs/INTEGRATION.md) — CMake targets, `find_package` sample, coordinates, render settings, state restoration, device removal, profiling.
 - [Generator user guide](docs/GENERATOR.md) — controls, menus, save/load, read-only protection, recipes, cubemap export, performance panel, troubleshooting, licensing.
 - [Catalogs and tools](docs/CATALOGS.md) — `STRC` v4–v6 format, conversion/build scripts, procedural recipe rules, determinism, data licensing.

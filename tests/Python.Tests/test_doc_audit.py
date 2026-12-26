@@ -91,6 +91,7 @@ AUDIT_MARKDOWN_FILES = [
     "docs/CATALOGS.md",
     "docs/PERFORMANCE.md",
     "docs/VALIDATION.md",
+    "docs/BUILDING.md",
 ]
 
 EXPECTED_DOC_IMAGES = [
@@ -403,6 +404,29 @@ class DocumentationLinkAndTargetAuditTests(unittest.TestCase):
                     self.assertIn(frag, slugs, f"Broken local anchor #{frag} in {rel_md}")
                     checked_links += 1
         self.assertGreater(checked_links, 50, f"Expected many relative links audited, got {checked_links}")
+
+    def test_building_guide_navigation_and_package_install_coverage(self) -> None:
+        building_rel = "docs/BUILDING.md"
+        self.assertIn(building_rel, AUDIT_MARKDOWN_FILES)
+        building_path = REPO_ROOT / building_rel
+        self.assertTrue(building_path.is_file(), "docs/BUILDING.md exists")
+        building_text = building_path.read_text(encoding="utf-8")
+        self.assertIn("windows-msvc", building_text)
+        self.assertIn("FETCHCONTENT_FULLY_DISCONNECTED", building_text)
+
+        root_readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(root_readme.splitlines()), 100, "Root README stays a concise overview of ~100 lines or fewer")
+        for guide in ("docs/BUILDING.md", "docs/INTEGRATION.md", "docs/GENERATOR.md", "docs/CATALOGS.md", "docs/PERFORMANCE.md", "docs/VALIDATION.md"):
+            self.assertIn(f"]({guide})", root_readme, f"Root README links {guide}")
+
+        pkg_readme = (REPO_ROOT / "cmake" / "PackageREADME.md").read_text(encoding="utf-8")
+        self.assertIn("](docs/BUILDING.md)", pkg_readme, "Package README navigation links docs/BUILDING.md")
+        self.assertTrue((REPO_ROOT / "docs/BUILDING.md").resolve().is_file())
+
+        packaging = (REPO_ROOT / "cmake" / "packaging.cmake").read_text(encoding="utf-8")
+        self.assertIn("DIRECTORY docs/", packaging)
+        self.assertIn('PATTERN "*.md"', packaging)
+        self.assertNotIn('PATTERN "BUILDING.md" EXCLUDE', packaging)
 
     def test_documented_cmake_targets_and_export_scope_match_files(self) -> None:
         cmake_texts = []

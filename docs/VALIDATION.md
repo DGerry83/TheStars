@@ -2,7 +2,7 @@
 
 This guide lists verified commands and entry points for building, testing, running minimal consumers, validating catalogs, running benchmarks, auditing links/strings/licenses, and checking retained verification evidence. It also contains the complete Section 7 string inventory required by AC28 and audited mechanically by `tests/Python.Tests/test_doc_audit.py`.
 
-Related guides: [INTEGRATION.md](INTEGRATION.md), [GENERATOR.md](GENERATOR.md), [CATALOGS.md](CATALOGS.md), [PERFORMANCE.md](PERFORMANCE.md), [README.md](../README.md), [tools/README.md](../tools/README.md), [MinimalD3D11 README](../examples/MinimalD3D11/README.md).
+Related guides: [BUILDING.md](BUILDING.md), [INTEGRATION.md](INTEGRATION.md), [GENERATOR.md](GENERATOR.md), [CATALOGS.md](CATALOGS.md), [PERFORMANCE.md](PERFORMANCE.md), [README.md](../README.md), [tools/README.md](../tools/README.md), [MinimalD3D11 README](../examples/MinimalD3D11/README.md).
 
 ## 1. Requirements, Toolchain, and Presets
 
@@ -67,7 +67,7 @@ Expected results:
 
 **Running standalone Python unit tests directly** (Git Bash from repository root, no CMake needed for pure Python audit, though native CTest tests need built binaries):
 
-Verified count: `Ran 131 tests` (`OK`, exit `0`) in full discovery — `122` pre-existing Python tests plus `9` C40 audit tests in `test_doc_audit.py`.
+Verified count: `Ran 132 tests` (`OK`, exit `0`) in full discovery — `122` pre-existing Python tests plus `10` tests in `test_doc_audit.py` (9 original C40 audit tests plus 1 `BUILDING.md` navigation/install audit).
 ```bash
 PYTHONPATH=tools python -m unittest discover -s tests/Python.Tests -p test_*.py -v
 ```

@@ -96,6 +96,7 @@ CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonE
 "$CMAKE" --preset windows-msvc
 "$CMAKE" --build build/windows-msvc --config Release --target TheStarsBenchmark
 ```
+For machine-specific CMake/CTest paths, alternate build directories, offline FetchContent options, and build troubleshooting, see [BUILDING.md](BUILDING.md).
 
 Exact usage line (`tools/benchmark/main.cpp` constant `kUsageLine`):
 ```text
