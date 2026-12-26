@@ -15,13 +15,24 @@ float4 main(float4 position : SV_POSITION) : SV_Target
     const float2 uv = position.xy * TexelSize;
     float3 color = InputTexture.SampleLevel(linearSampler, uv, 0.0f) * kWeights[0];
 
+    // Paired bilinear sampling of taps (1,2), (3,4), ..., (13,14): 1 center + 14 pair + 2 unpaired = 17 fetches/pixel (was 31).
     [unroll]
-    for (int i = 1; i < 16; ++i)
+    for (int p = 0; p < 7; ++p)
     {
-        const float2 offset = float2(0.0f, kOffsets[i] * TexelSize.y * BloomSpread);
-        color += InputTexture.SampleLevel(linearSampler, uv + offset, 0.0f) * kWeights[i];
-        color += InputTexture.SampleLevel(linearSampler, uv - offset, 0.0f) * kWeights[i];
+        const int iA = 2 * p + 1;
+        const int iB = iA + 1;
+        const float wA = kWeights[iA];
+        const float wB = kWeights[iB];
+        const float combinedWeight = wA + wB;
+        const float combinedOffset = (kOffsets[iA] * wA + kOffsets[iB] * wB) / combinedWeight;
+        const float2 offset = float2(0.0f, combinedOffset * TexelSize.y * BloomSpread);
+        color += InputTexture.SampleLevel(linearSampler, uv + offset, 0.0f) * combinedWeight;
+        color += InputTexture.SampleLevel(linearSampler, uv - offset, 0.0f) * combinedWeight;
     }
+
+    const float2 offset15 = float2(0.0f, kOffsets[15] * TexelSize.y * BloomSpread);
+    color += InputTexture.SampleLevel(linearSampler, uv + offset15, 0.0f) * kWeights[15];
+    color += InputTexture.SampleLevel(linearSampler, uv - offset15, 0.0f) * kWeights[15];
 
     if (!all(isfinite(color)))
     {

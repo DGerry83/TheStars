@@ -6,6 +6,7 @@ All notable changes to TheStars are documented in this file. The format is based
 
 ### Changed
 
+- Rendering Optimization A/B E2: Soft HDR `BlurX`/`BlurY` pixel shaders use paired bilinear sampling (tap pairs `(1,2)` through `(13,14)` with combined weight/offset and tap `15` unpaired, `17` fetches/pixel instead of `31`); Gaussian weights and `BloomSpread` scaling preserved. Pass structure and pass masks unchanged.
 - Rendering Optimization A/B E1: folded half-resolution bloom upscale into `SoftComposite` (samples half-resolution blurred bloom directly with the linear sampler at the same UV) and removed the separate full-resolution bloom target, upscale pixel shader/draw, and upscale constant-buffer upload. `RenderPass::Upscale` is retained for source compatibility and reported inactive (`PassGpuTimeValid=false`, `PassGpuTimeMs=0.0`, zero benchmark pass samples). Classic mode is unchanged.
 
 ## [0.1.0] - 2026-12-25

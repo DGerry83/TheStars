@@ -17,7 +17,7 @@
 |---|---|---|---|
 | E0 | Baseline + 1440p controls (`--custom` + selectors + `--capture-dir` + `benchmark_pixels.py`) | 36-scenario 1080p/1440p/4K × 50k/400k/500k × Classic/Soft × Legacy/Angular baseline; 3 AMD repeat runs (20 warmup/120 frames) all `complete=true referenceGrade=false`; repeat pixels `36/36` bit-identical across all 3 processes; WARP 36-scenario pixel reference packed; CTest 38/38 Debug & Release | Done (E0 only; E1–E7 not started) |
 | E1 | Fold Upscale into SoftComposite (sample half-res blurred bloom directly, remove full-res bloom target/draw/shader) | AMD GPU total SoftHdr mean base `0.692067` ms -> variant `0.632405` ms (mean gain `+9.4032%` across 18 SoftHdr scenarios; 1440p mean `+9.1044%`); pixels Classic `18/18` bit-identical on AMD & WARP, SoftHdr max byte diff `2/255` (mean <= `0.000238`, RMS <= `0.01561` byte units), explained by intermediate R11G11B10 removal; CTest Debug `38/38` (212.02s) and Release `38/38` (101.76s) PASS | Done — **ACCEPT** |
-| E2 | Pair blur samples bilinearly | Pending | Pending |
+| E2 | Pair blur samples bilinearly (taps (1,2)..(13,14) combined weight/offset, tap 15 unpaired; 17 fetches/px vs 31) | vs E1 baseline: HorizontalBlur gain mean `+43.45%`, VerticalBlur mean `+43.40%`; SoftHdr GPU total mean gain `+12.9989%` (1440p mean `+12.7526%`); Classic pixels `18/18` bit-identical on AMD & WARP, SoftHdr max diff `2/255` (mean <= `0.000058`, RMS <= `0.00763`); CTest Debug `38/38` (205.51s) & Release `38/38` (90.63s) PASS | Done — **ACCEPT** |
 | E3 | Precompute frame FOV/sigma/exposure | Pending | Pending |
 | E4 | Rotate directions during upload | Pending | Pending |
 | E5 | Precompute magnitude-to-flux during upload | Pending | Pending |
@@ -504,3 +504,123 @@ And inside `variant/`:
 - `variant/warp/` — `77` files, `16,367,093` bytes
 
 **Explicit E1 Verdict: ACCEPT** (retained uncommitted in working tree). Raw grounds: (1) GPU total improves beyond noise on `18/18` SoftHdr scenarios (`+4.06%` to `+15.66%`, mean `+9.40%`, 1440p mean `+9.10%`, minimum `gain/SE_diff = 21.97`); (2) image difference bounded at `2/255` max byte with tiny mean/RMS, Classic `18/18` bit-identical on AMD and WARP, explained by intermediate `R11G11B10_FLOAT` removal, variant bit-deterministic across 3 processes, and visually clean in inspected 1440p images; (3) focused and full Debug/Release CTests pass (`38/38` each), state restoration/zero allocation/native rollback pass with updated factory counts, and installed consumer and generator smoke checks pass.
+
+### E2 Experiment — Paired Bilinear Blur Sampling — Raw Evidence and Verdict (2026-12-26)
+
+- Baseline commit: `711f794cd4125ed0f62ec02428e72bd69c6680bd` (accepted E1, which is the E2 baseline — NOT E0). Scope E2 only. `GATES.md` untouched (`834538ebb328a71459b38d355b36334a189e8b954667a3c24a2edbee8e76ee16`). No commits/pushes. E3 not begun. Pass structure, pass masks, resolutions, thresholds, and other rendering behavior unchanged (only `shaders/BlurX.hlsl` and `shaders/BlurY.hlsl` pixel sampling changed, plus docs/changelog).
+
+#### Shader Candidate Formula and Fetch Count
+
+- Both `BlurX.hlsl` and `BlurY.hlsl` keep the exact same 16-element `kWeights` and `kOffsets` compile-time arrays, `linearSampler` at `SampleLevel(..., 0.0f)`, center tap `color = InputTexture.SampleLevel(linearSampler, uv, 0.0f) * kWeights[0]`, `BloomSpread` multiplier and symmetric `uv + offset` / `uv - offset` evaluation.
+- Paired loop `for (int p = 0; p < 7; ++p)` with `iA = 2*p + 1` and `iB = iA + 1` covers tap pairs `(1,2), (3,4), (5,6), (7,8), (9,10), (11,12), (13,14)`:
+  - `wA = kWeights[iA]`, `wB = kWeights[iB]`, `combinedWeight = wA + wB`.
+  - `combinedOffset = (kOffsets[iA] * wA + kOffsets[iB] * wB) / combinedWeight` (in texel units).
+  - BlurX `offset = float2(combinedOffset * TexelSize.x * BloomSpread, 0.0f)`; BlurY `offset = float2(0.0f, combinedOffset * TexelSize.y * BloomSpread)`. Two `SampleLevel(linearSampler, uv ± offset, 0.0f) * combinedWeight` fetches per pair.
+- Tap `15` left unpaired: `offset15` with original `kOffsets[15] * TexelSize * BloomSpread`, sampled at both `uv + offset15` and `uv - offset15` each weighted by `kWeights[15]`.
+- Fetch count per pixel: `1` center + `7 pairs * 2` (`14`) + `2` (tap 15 both sides) = **`17` fetches/pixel** (vs `1 + 15*2 = 31` before) — fetch reduction `14/31 = 45.16%` of fetches. Weight sum and first moment of offsets algebraically preserved (`sum weights` identical, `combinedOffset * combinedWeight = offsetA*wA + offsetB*wB`); `isfinite` guard and `alpha=1.0` return unchanged.
+
+| Modified file (source/docs; `PROGRESS_LOG.md` updated separately) | Size (bytes) | SHA-256 |
+|---|---:|---|
+| `CHANGELOG.md` | 8,127 | `44929c95d4bba68db5d757bd8ffd50a812eaf14e0e6aa289d8b06b123032d78a` |
+| `docs/PERFORMANCE.md` | 70,997 | `59cba8da17e4cfe5506878f6af5f178661b8d93dfcd93fde977ee7b1401bae2d` |
+| `shaders/BlurX.hlsl` | 1,801 | `a3af93e183532d5ee16311fbb237af15b1bf4ed78031f23409e634638f13b90d` |
+| `shaders/BlurY.hlsl` | 1,801 | `f18f06b7dece0c871220617f6f0d8f7168785cf863a77ac2c0be7f0cba1b1b4d` |
+
+#### Build and Test Results (No Golden Expectations Needed Changing)
+
+- `BlurX`/`BlurY` compiled by `fxc` with `/nologo /WX /O3` during CMake build: full Release build `rc=0` (`4.75s`, `0` `warning C`, `0` errors), full Debug build `rc=0` (`2.82s`, `0` `warning C`, `0` errors).
+- Focused CTest (10 suites: `D3D11GpuTimerTests`, `D3D11RendererTests`, `D3D11StateTests`, `D3D11NativeSafetyTests`, `D3D11ResourceTests`, `D3D11CubemapTests`, `WicEncoderTests`, `BenchmarkRunnerTests`, `ExportTests`, `CLI.TheStarsBenchmark`): Release `10/10` PASS (CTest `Total Test time (real)` = `48.65s`), Debug `10/10` PASS (`111.50s`).
+- Full CTest Debug: `38/38` PASS (`rc=0`, wall `205.51s`); Full CTest Release: `38/38` PASS (`rc=0`, wall `90.63s`); `failedNames=[]` both. Existing golden/determinism/seam/energy tests all passed unchanged — no golden values modified.
+- Direct Release native checks: `BenchmarkRunnerTests: checks=95 failures=0`, `D3D11NativeSafetyTests: checks=168 failures=0 matrixRows=42 matrixRowsFailed=0` (factory counts unchanged from E1: Create `18`, Resize `9`), `D3D11GpuTimerTests: checks=275 failures=0`, `D3D11RendererTests: checks=353 failures=0`. Python `test_doc_audit.py` `9/9 OK` (`rc=0`).
+- Prior-artifact restoration note: full CTest `ExportTests` wrote E2-rendered SoftHdr PNGs over 6 `build/c28-real-export` PNGs (`ExportTests` passed `158` checks). Restored byte-identically with baseline binary `build/windows-msvc/tests/Release/ExportTests.exe` (`rc=0`) and original `mtime_ns` via `os.utime`; verified all `392` protected manifest files (E0 `baseline/`, E1 `experiments/e1/` 168 files, `build/benchmarks`, `build/c28-real-export`, `build/native-audit`, `build/release`, etc.) matched baseline sha256/size/`mtime_ns` with `0` mismatches AFTER `work/` cleanup and before deleting manifest (re-checked after manifest deletion with `0` mismatches too).
+
+#### A/B Commands, Run Walls, and Sample Counts (E2 Variant vs Retained E1 Baseline)
+
+- Retained E1 baseline reports verified settings: `mode=custom`, `complete=True`, `referenceGrade=False`, `36` scenarios, `warmup=20`, `measuredFrames=120`, `targetGpuSamples=120` in all 3 E1 AMD repeat reports (`build/optimization-ab/experiments/e1/variant/hardware/repeat_{1,2,3}/`). E1 baseline pixel bundles at `experiments/e1/variant/{hardware,warp}/pixels/` used for same-driver pixel comparisons.
+
+`hw_e2_1` command:
+```bash
+C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\build\Release\TheStarsBenchmark.exe --custom --driver hardware --resolutions 1920x1080,2560x1440,3840x2160 --catalogs proc50k,bundled400k,proc500k --blooms classic,softhdr --sizes legacy,angular --warmup 20 --frames 120 --budget-ms 30000 --capture-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\e2_raw\hw_repeat_1 --output-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e2\variant\hardware\repeat_1
+```
+
+`hw_e2_2` command:
+```bash
+C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\build\Release\TheStarsBenchmark.exe --custom --driver hardware --resolutions 1920x1080,2560x1440,3840x2160 --catalogs proc50k,bundled400k,proc500k --blooms classic,softhdr --sizes legacy,angular --warmup 20 --frames 120 --budget-ms 30000 --capture-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\e2_raw\hw_repeat_2 --output-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e2\variant\hardware\repeat_2
+```
+
+`hw_e2_3` command:
+```bash
+C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\build\Release\TheStarsBenchmark.exe --custom --driver hardware --resolutions 1920x1080,2560x1440,3840x2160 --catalogs proc50k,bundled400k,proc500k --blooms classic,softhdr --sizes legacy,angular --warmup 20 --frames 120 --budget-ms 30000 --capture-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\e2_raw\hw_repeat_3 --output-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e2\variant\hardware\repeat_3
+```
+
+`warp_e2` command:
+```bash
+C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\build\Release\TheStarsBenchmark.exe --custom --driver warp --resolutions 1920x1080,2560x1440,3840x2160 --catalogs proc50k,bundled400k,proc500k --blooms classic,softhdr --sizes legacy,angular --warmup 2 --frames 4 --budget-ms 30000 --capture-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\e2_raw\warp --output-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e2\variant\warp\timing
+```
+
+| E2 run | rc | Wall (s) | warmup / frames | `complete` / `referenceGrade` | Stdout verbatim | APPDATA / CWD files |
+|---|---:|---:|---|---|---|---|
+| `hw_e2_1` | 0 | 10.89 | 20/120 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e2\variant\hardware\repeat_1` | 0 / 0 |
+| `hw_e2_2` | 0 | 11.11 | 20/120 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e2\variant\hardware\repeat_2` | 0 / 0 |
+| `hw_e2_3` | 0 | 10.99 | 20/120 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e2\variant\hardware\repeat_3` | 0 / 0 |
+| `warp_e2` | 0 | 63.55 | 2/4 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e2\variant\warp\timing` | 0 / 0 |
+
+Cross-repeat E2 pixel SHA-256 identity: repeat 2 == repeat 1 on `36/36`, repeat 3 == repeat 1 on `36/36` (deterministic). Tool command records and exact walls saved in `build/optimization-ab/experiments/e2/e2_runs_and_tests.json` (`pack` walls `26.17s` hardware and `25.90s` WARP; `compare` AMD vs E1 wall `65.48s`, WARP vs E1 wall `64.01s`; all raw `.rgba` deleted by `pack` after verified zlib round-trip).
+
+#### Pixel Comparison Results vs E1 Same-Driver Baseline
+
+- AMD: `18/36` bit-identical = `18/18` Classic bit-identical (`Classic` never runs blur passes -> bit-exact) and `0/18` SoftHdr bit-identical. Worst `maxAbsDiffByte = 2` (`2/255`), `worstMeanAbsDiffByte = 0.000058192` bytes, `worstRmsByte = 0.007628` byte units. Max changed-pixel fraction across all 36 = `0.000161073` (`0.01611%` of pixels — `> 99.983%` pixels identical in every scenario). Signed RGB channel-sample diff histogram: `{'1': 1845, '-1': 1253, '2': 2, '-2': 2}` (e.g. `+1` vs `-1` counts `1845` vs `1253`, only `4` channel samples total at magnitude `2`).
+- WARP: `18/36` bit-identical = `18/18` Classic bit-identical. Worst `maxAbsDiffByte = 2`, `worstMeanAbsDiffByte = 0.000053048`, `worstRmsByte = 0.007283`. Max changed-pixel fraction = `0.000148534` (`0.01485%`). Signed histogram: `{'1': 1809, '-1': 1130, '-2': 2, '2': 2}` (`+2` and `-2` counts `2` each).
+- Difference explanation (filtering / numerical rounding): paired bilinear sampling algebraically preserves total tap weight (`wA+wB`) and first moment of tap offsets (`(oA*wA+oB*wB)/(wA+wB)`), so DC gain and center of mass are preserved, but replaces two discrete point taps with one bilinear (linear/tent) filter footprint at the weighted mean position — per-pair second moment variance changes slightly by the small between-tap variance `wA*(oA-o)^2/(wA+wB) + wB*(oB-o)^2/(wA+wB)` in texel units, and hardware bilinear fixed-point fractional weights round non-integer combined offsets to subtexel weight increments before intermediate `R11G11B10_FLOAT` storage rounding. Combined with symmetric `±` sampling this shifts a tiny fraction of halo pixels by `±1` LSB (and only `4` channel samples at `±2` per driver) in a near-balanced direction rather than changing overall brightness. Unpaired tap `15` and center tap remain at exact original positions.
+- 1440p SoftHdr changed-pixel brightness check (baseline max RGB `<32` vs `>=32` on 8-bit output): `{"2560x1440_proc50k_softhdr_legacy": {"changedMaxRgbLt32": 70, "changedMaxRgbGe32": 91, "nonBackgroundPixelsBaseline": 20829}, "2560x1440_proc50k_softhdr_angular": {"changedMaxRgbLt32": 70, "changedMaxRgbGe32": 91, "nonBackgroundPixelsBaseline": 20829}, "2560x1440_proc500k_softhdr_legacy": {"changedMaxRgbLt32": 152, "changedMaxRgbGe32": 114, "nonBackgroundPixelsBaseline": 189313}, "2560x1440_proc500k_softhdr_angular": {"changedMaxRgbLt32": 152, "changedMaxRgbGe32": 114, "nonBackgroundPixelsBaseline": 189313}, "2560x1440_bundled400k_softhdr_legacy": {"changedMaxRgbLt32": 6, "changedMaxRgbGe32": 1, "nonBackgroundPixelsBaseline": 43352}, "2560x1440_bundled400k_softhdr_angular": {"changedMaxRgbLt32": 6, "changedMaxRgbGe32": 1, "nonBackgroundPixelsBaseline": 43352}}` — changed pixel counts are tiny (`7` pixels on `400k` 1440p out of `3,686,400` pixels; `161`–`266` pixels on `50k`/`500k` 1440p scenarios).
+- Visual inspection via `ReadMediaFile` of 1440p SoftHdr images (bloom around bright and faint stars): compared E1 baseline `experiments/e1/variant/hardware/pixels/2560x1440_bundled400k_softhdr_legacy.png` vs E2 `experiments/e2/variant/hardware/pixels/2560x1440_bundled400k_softhdr_legacy.png` — star cores and soft bloom halos around bright stars and faint star profiles visually indistinguishable, no halo widening/shrinking, ring/step artifacts, or dimming; also inspected E2 WARP `experiments/e2/variant/warp/pixels/2560x1440_proc50k_softhdr_angular.png` (`2560x1440`, `78,886` B) — clean point stars and smooth bloom. No meaningful visual degradation.
+
+#### Timing A/B Results vs E1 Baseline (3 AMD Repeats Each, 20 Warmup / 120 Measured Frames)
+
+- Pass changes (18 SoftHdr scenarios; HBlur = `HorizontalBlur` pass, VBlur = `VerticalBlur` pass): HBlur gainPct mean/min/max = `[43.4487, 39.4994, 47.3059]`; VBlur gainPct mean/min/max = `[43.4012, 41.0209, 44.8241]`; 1440p HBlur gainPct mean/min/max = `[43.5981, 43.2926, 43.9647]`. E1 baseline median pass `relativeSampleStddev` for HBlur / VBlur = `0.470%` / `0.787%` vs E2 variant median pass relSD `0.411%` / `1.685%`. `gain/SE_diff` range HBlur `42.75`–`2638.02`, VBlur `27.73`–`5719.92` (minimum `gain/SE_diff` > `27x` on VBlur and `> 42x` on HBlur). Blur speedup `~43%` aligns with fetch reduction `31 -> 17` (`-45.16%` fetches).
+- Total SoftHdr GPU `gpuTotalMs` gainPct mean/min/max = `[12.9989, 4.8817, 25.0877]` (mean `+12.9989%`); 1440p SoftHdr total GPU gainPct mean/min/max = `[12.7526, 7.7994, 21.0566]`; total GPU `gain/SE_diff` min = `17.46`. `StarSplat` unchanged control pass gainPct mean/min/max = `[-0.0192, -2.258, 1.1247]` (mean ~0%, confirming measurement baseline stability).
+- Classic GPU `gainPct` values (`Classic` never executes blur passes): 17/18 within `-0.51%` to `+0.97%`; one scenario `1920x1080_proc50k_classic_legacy` at `-11.65%` is the recurring baseline-repeat outlier scenario seen in E0/E1 noise records. Full Classic run values in `e2_ab_analysis.json`.
+
+| SoftHdr Scenario ID | E1 GPU mean (ms) | E2 GPU mean (ms) | GPU gain % | GPU gain/SE | E1 HBlur ms | E2 HBlur ms | HBlur gain % | E1 VBlur ms | E2 VBlur ms | VBlur gain % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `1920x1080_proc50k_softhdr_legacy` | 0.1916 | 0.1652 | 13.79 | 17.5 | 0.0397 | 0.0240 | 39.50 | 0.0391 | 0.0231 | 41.02 |
+| `1920x1080_proc50k_softhdr_angular` | 0.1901 | 0.1620 | 14.81 | 63.6 | 0.0393 | 0.0228 | 41.94 | 0.0391 | 0.0226 | 42.28 |
+| `1920x1080_proc500k_softhdr_legacy` | 0.6878 | 0.6542 | 4.88 | 74.9 | 0.0392 | 0.0229 | 41.41 | 0.0389 | 0.0223 | 42.72 |
+| `1920x1080_proc500k_softhdr_angular` | 0.6894 | 0.6545 | 5.07 | 60.4 | 0.0391 | 0.0226 | 42.22 | 0.0393 | 0.0227 | 42.19 |
+| `1920x1080_bundled400k_softhdr_legacy` | 0.5746 | 0.5429 | 5.51 | 40.1 | 0.0392 | 0.0227 | 42.19 | 0.0395 | 0.0224 | 43.19 |
+| `1920x1080_bundled400k_softhdr_angular` | 0.5763 | 0.5414 | 6.06 | 57.9 | 0.0392 | 0.0227 | 42.19 | 0.0391 | 0.0228 | 41.74 |
+| `2560x1440_proc50k_softhdr_legacy` | 0.2876 | 0.2270 | 21.06 | 53.4 | 0.0676 | 0.0384 | 43.29 | 0.0689 | 0.0384 | 44.18 |
+| `2560x1440_proc50k_softhdr_angular` | 0.2865 | 0.2263 | 21.01 | 78.6 | 0.0677 | 0.0384 | 43.29 | 0.0680 | 0.0384 | 43.47 |
+| `2560x1440_proc500k_softhdr_legacy` | 0.7743 | 0.7139 | 7.80 | 41.9 | 0.0680 | 0.0381 | 43.96 | 0.0683 | 0.0382 | 44.11 |
+| `2560x1440_proc500k_softhdr_angular` | 0.7755 | 0.7130 | 8.06 | 74.5 | 0.0684 | 0.0384 | 43.83 | 0.0673 | 0.0381 | 43.39 |
+| `2560x1440_bundled400k_softhdr_legacy` | 0.6703 | 0.6078 | 9.33 | 51.6 | 0.0681 | 0.0382 | 43.86 | 0.0678 | 0.0396 | 41.56 |
+| `2560x1440_bundled400k_softhdr_angular` | 0.6709 | 0.6088 | 9.26 | 42.4 | 0.0681 | 0.0386 | 43.35 | 0.0679 | 0.0379 | 44.22 |
+| `3840x2160_proc50k_softhdr_legacy` | 0.5404 | 0.4065 | 24.78 | 80.5 | 0.1498 | 0.0843 | 43.75 | 0.1502 | 0.0835 | 44.39 |
+| `3840x2160_proc50k_softhdr_angular` | 0.5402 | 0.4047 | 25.09 | 104.2 | 0.1499 | 0.0834 | 44.35 | 0.1511 | 0.0836 | 44.69 |
+| `3840x2160_proc500k_softhdr_legacy` | 1.0324 | 0.8929 | 13.52 | 55.6 | 0.1503 | 0.0835 | 44.40 | 0.1505 | 0.0832 | 44.70 |
+| `3840x2160_proc500k_softhdr_angular` | 1.0287 | 0.8919 | 13.30 | 104.2 | 0.1493 | 0.0836 | 43.97 | 0.1504 | 0.0836 | 44.42 |
+| `3840x2160_bundled400k_softhdr_legacy` | 0.9341 | 0.7899 | 15.43 | 227.5 | 0.1580 | 0.0833 | 47.26 | 0.1506 | 0.0831 | 44.82 |
+| `3840x2160_bundled400k_softhdr_angular` | 0.9325 | 0.7904 | 15.24 | 129.9 | 0.1575 | 0.0830 | 47.31 | 0.1496 | 0.0835 | 44.15 |
+
+#### Adjacent Checks, Preservation, Cleanup, Retained Paths, and Verdict
+
+- Temp Release install (`rc=0`, temp prefix later deleted): external `find_package` consumer cfg/build/run `rc=[0, 0, 0]`, exact stdout `'EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144\n'`, stderr `''`, CWD files `[]`. Installed `TheStarsGenerator --version` `'TheStars Generator 0.1.0\n'` (`rc=0`); installed generator `--smoke` (`isolated smoke APPDATA/output paths`) `rc=0` exact `'smoke frames=5 clientWidth=1600 clientHeight=900 minClientWidth=1024 minClientHeight=640 resizeVerified=1 skyVisible=1 stars=109400 uiVerified=1 sessionVerified=1\n'`, smoke session on install-prefix `RealSky.bin` (`True`). Installed benchmark `--smoke` `16/16` `complete=True referenceGrade=False` with HBlur active/valid (`True`).
+- Cleanup: `work/` contains ONLY isolated build tree `build` (retained for E3+); all temp logs/JUnit XMLs after transcription, raw capture dirs, install prefix, consumer dirs, smoke dirs, isolated APPDATA/CWD dirs, `e2_runs_results.json` scratch JSONs, and `build/e2_baseline_manifest_tmp.json` removed. `__pycache__` count = `0`.
+- Final protected manifest check: all `392` manifest files `0` sha256/size/`mtime_ns` mismatches both after `work/` cleanup and re-verified after deleting manifest (`post_bad=0`). Real APPDATA exact (`True`): `session.json` sha `43a08b7af9677957cbbfc0cf147bc16e8270297b70ab4840e3c3277f828fe66e` and `settings.json` sha `bbd0e9602e736af4b8d0f4e5ec406f9dffe132a232a0b6794d8811529292c43a` with exact sizes/mtimes; `Documents/TheStars` absent. `GATES.md` sha `834538ebb328a71459b38d355b36334a189e8b954667a3c24a2edbee8e76ee16`. `HEAD` = `711f794cd4125ed0f62ec02428e72bd69c6680bd` (no commits/pushes). E0 and E1 baseline references under `build/optimization-ab/` untouched.
+
+Retained intentional E2 files under `build/optimization-ab/experiments/e2/` (paths relative to `experiments/e2/`):
+- `adjacent_checks.json` — `1,810` bytes
+- `e2_ab_analysis.json` — `179,240` bytes
+- `e2_runs_and_tests.json` — `10,759` bytes
+- `variant/hardware/pixels/pixel_manifest.json` — `27,427` bytes
+- `variant/noise_summary.json` — `159,180` bytes
+- `variant/pixel_comparison_amd_vs_e1.json` — `28,704` bytes
+- `variant/pixel_comparison_warp_vs_e1.json` — `28,692` bytes
+- `variant/warp/pixels/pixel_manifest.json` — `27,416` bytes
+- `variant/warp/timing/benchmark_report.json` — `144,399` bytes
+- `variant/warp/timing/benchmark_report.md` — `12,002` bytes
+- `variant/warp/timing/benchmark_summary.csv` — `17,645` bytes
+- `variant/warp/timing/environment.json` — `4,544` bytes
+- Totals: `168` files, `34,682,071` bytes (`34.682` MB) in `experiments/e2/` (plus `variant/hardware/repeat_(2, 3)/` CSV/MD/env files and all 36 `.png`/`.rgba.zlib` pairs inside both `pixels/` bundles — full file manifest derivable on disk).
+
+**Explicit E2 Verdict: ACCEPT** (retained uncommitted in working tree per instruction). Raw grounds: (1) HorizontalBlur mean gain `+43.45%` and VerticalBlur mean `+43.40%` with minimum `gain/SE_diff` > `27x`/`42x`; SoftHdr total GPU mean gain `+13.00%` (1440p mean `+12.75%`, range `+4.88%` to `+25.09%`, minimum total `gain/SE_diff` `17.46`) while unchanged `StarSplat` control mean gain ~`0%` (`-0.02%`); (2) Classic pixels `18/18` bit-identical on AMD and WARP, SoftHdr pixel diffs bounded at max `2/255`, mean <= `0.000058`, RMS <= `0.00763`, <`0.017%` pixels changed with near-balanced ±1 LSB distribution, deterministic across 3 repeats, and visually indistinguishable bloom in inspected 1440p images; (3) focused and full Debug/Release CTests pass (`38/38` each) with no golden updates, and external consumer / generator smoke checks pass.
