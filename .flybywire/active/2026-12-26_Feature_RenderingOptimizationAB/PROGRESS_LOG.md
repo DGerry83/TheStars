@@ -18,7 +18,7 @@
 | E0 | Baseline + 1440p controls (`--custom` + selectors + `--capture-dir` + `benchmark_pixels.py`) | 36-scenario 1080p/1440p/4K × 50k/400k/500k × Classic/Soft × Legacy/Angular baseline; 3 AMD repeat runs (20 warmup/120 frames) all `complete=true referenceGrade=false`; repeat pixels `36/36` bit-identical across all 3 processes; WARP 36-scenario pixel reference packed; CTest 38/38 Debug & Release | Done (E0 only; E1–E7 not started) |
 | E1 | Fold Upscale into SoftComposite (sample half-res blurred bloom directly, remove full-res bloom target/draw/shader) | AMD GPU total SoftHdr mean base `0.692067` ms -> variant `0.632405` ms (mean gain `+9.4032%` across 18 SoftHdr scenarios; 1440p mean `+9.1044%`); pixels Classic `18/18` bit-identical on AMD & WARP, SoftHdr max byte diff `2/255` (mean <= `0.000238`, RMS <= `0.01561` byte units), explained by intermediate R11G11B10 removal; CTest Debug `38/38` (212.02s) and Release `38/38` (101.76s) PASS | Done — **ACCEPT** |
 | E2 | Pair blur samples bilinearly (taps (1,2)..(13,14) combined weight/offset, tap 15 unpaired; 17 fetches/px vs 31) | vs E1 baseline: HorizontalBlur gain mean `+43.45%`, VerticalBlur mean `+43.40%`; SoftHdr GPU total mean gain `+12.9989%` (1440p mean `+12.7526%`); Classic pixels `18/18` bit-identical on AMD & WARP, SoftHdr max diff `2/255` (mean <= `0.000058`, RMS <= `0.00763`); CTest Debug `38/38` (205.51s) & Release `38/38` (90.63s) PASS | Done — **ACCEPT** |
-| E3 | Precompute frame FOV/sigma/exposure | Pending | Pending |
+| E3 | Precompute frame FOV/sigma/exposure into StarSplat CB (`TanHalfFovY`, `SigmaPixels`, `ExposureScale` at `c4` 64/68/72, 96-byte CB unchanged) | Neutral on E2 baseline: StarSplat GPU pass mean gain `+0.036%` (range `-1.21%` to `+1.07%`), total GPU mean `-0.295%` (no improvement); pixels `0/36` bit-identical from ~1 ULP CPU-vs-GPU `tan`/`exp2` differences (max 3/255, mean <= 0.000313, RMS <= 0.01799). Candidate tests passed (`38/38` Debug & Release); reverted to `ba7002b` (`git diff` empty outside this log), post-revert CTest `38/38` Debug & Release PASS | Done — **REVERT** |
 | E4 | Rotate directions during upload | Pending | Pending |
 | E5 | Precompute magnitude-to-flux during upload | Pending | Pending |
 | E6 | Optional/rate-limited visible count | Pending | Pending |
@@ -624,3 +624,127 @@ Retained intentional E2 files under `build/optimization-ab/experiments/e2/` (pat
 - Totals: `168` files, `34,682,071` bytes (`34.682` MB) in `experiments/e2/` (plus `variant/hardware/repeat_(2, 3)/` CSV/MD/env files and all 36 `.png`/`.rgba.zlib` pairs inside both `pixels/` bundles — full file manifest derivable on disk).
 
 **Explicit E2 Verdict: ACCEPT** (retained uncommitted in working tree per instruction). Raw grounds: (1) HorizontalBlur mean gain `+43.45%` and VerticalBlur mean `+43.40%` with minimum `gain/SE_diff` > `27x`/`42x`; SoftHdr total GPU mean gain `+13.00%` (1440p mean `+12.75%`, range `+4.88%` to `+25.09%`, minimum total `gain/SE_diff` `17.46`) while unchanged `StarSplat` control mean gain ~`0%` (`-0.02%`); (2) Classic pixels `18/18` bit-identical on AMD and WARP, SoftHdr pixel diffs bounded at max `2/255`, mean <= `0.000058`, RMS <= `0.00763`, <`0.017%` pixels changed with near-balanced ±1 LSB distribution, deterministic across 3 repeats, and visually indistinguishable bloom in inspected 1440p images; (3) focused and full Debug/Release CTests pass (`38/38` each) with no golden updates, and external consumer / generator smoke checks pass.
+
+### E3 Experiment — Per-Frame Uniform Precomputation — Raw Evidence and REVERT Verdict (2026-12-26)
+
+- Baseline commit: `ba7002b0fe10277c1ae0bbd6abd93f62cf6ab75f` (accepted E2). Scope E3 only. `GATES.md` untouched (`834538ebb328a71459b38d355b36334a189e8b954667a3c24a2edbee8e76ee16`). No commits/pushes. E4 not begun.
+
+**Verdict: REVERT** — candidate executed and measured, then production changes reverted cleanly via `git restore --source=HEAD -- <6 candidate files>` back to `ba7002b`. After revert and post-revert CTest, `git diff --name-only` across all tracked files (other than this `PROGRESS_LOG.md` log record appended afterwards) is empty and `HEAD` is `ba7002b0fe10277c1ae0bbd6abd93f62cf6ab75f`.
+
+#### Candidate Implemented (Measured Before Revert)
+
+- Precomputed once per `D3D11Renderer::Render` on CPU: `starTanHalfFovY = std::tan(camera.VerticalFovRadians * 0.5f)`, selected `SigmaPixels` (`angularSigma = settings.AngularSigma * (3.14159265f/10800.0f) * TargetHeight / (2.0f*TanHalfFovY)` when Angular else `LegacyPixelSigma`, with non-finite fallback `0.5f` and `std::clamp(..., 0.5f, 100.0f)`), and `ExposureScale = std::exp2(settings.Exposure)`. Packed into `StarSplatConstants` `c4` (`TanHalfFovY` packoffset `c4.x` byte 64, `SigmaPixels` `c4.y` byte 68, `ExposureScale` `c4.z` byte 72, `ReservedPad` `c4.w` byte 76) with C++ `static_assert` byte offsets updated and CB total size unchanged at `96` bytes (`ByteWidth` and factory call counts unchanged).
+- `StarSplat.vert.hlsl` removed per-vertex `ComputeSigmaPixels()` and used CB `TanHalfFovY`, `SigmaPixels`, `ExposureScale` directly; kept `VerticalFovRadians` and `TanHalfFovY` finite/positive validation, `ExposureScale` finite validation, all culling logic, rotation (`RotateCatalogDirection`) and magnitude-to-flux (`pow(10.0f, -0.4f * star.ApparentMagnitude)`) in shader for E4/E5. CPU `ProjectStar` (`src/Core/Rendering/StarProjection.cpp`) completely untouched. CBuffer constant upload count per render unchanged (`5` SoftHdr CB Maps -> native safety `totalCbCases` stayed `6`, factory stages unchanged).
+- Candidate file SHAs (before revert — full file SHAs and contents no longer in working tree after revert; recorded in `e3_candidate_files.json`):
+- `src/Infrastructure/Rendering/D3D11/D3D11Renderer.cpp` -> `0af3fdd3bab34987e53091044ee6bbc499d19e0638d5d61c1a2746bb92b961e7`
+- `shaders/ShaderLayout.hlsli` -> `49ac01f4d72b33ccfbefd4a0e0b4539b8e98ee8820de5ade795d3bc27addf4a8`
+- `shaders/StarSplat.vert.hlsl` -> `ec3899b45023b178dcdebd2182c77ce877b80bbedacbf924a7434b2c210d5581`
+- `docs/INTEGRATION.md` -> `5ac59845251880efcc08d8df337e21dd45766d0907ce34d10dc99b16898d1aea`
+- `docs/PERFORMANCE.md` -> `cb951ee4f67cd9787fb4844ee3f79285c0be942915e5f943ae688114761a9c7c`
+- `CHANGELOG.md` -> `f71d8a7f7e9360fd13417cebd856e4496f5e9b07e728db1f2c4d9c61283b6b6f`
+
+#### Tests, Consumer, Smoke on E3 Candidate (Before Revert)
+
+- Candidate builds: Release `rc=0` (`8.95s`, `0` `warning C`, `0` errors), Debug `rc=0` (`6.84s`, `0` `warning C`, `0` errors).
+- Candidate focused CTest (10 suites): Release `10/10` PASS (CTest `52.36s`), Debug `10/10` PASS (CTest `115.03s`). Candidate full CTest Debug `38/38` (`rc=0`, `199.5s`), Release `38/38` (`rc=0`, `89.35s`) — all FOV/sigma/culling/golden tests passed with no golden updates.
+- Candidate temp install (`rc=0`, deleted): external `find_package` consumer cfg/build/run `rc=[0, 0, 0]`, exact stdout `'EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144\n'`, stderr `''`; installed `TheStarsGenerator --version` `rc=0` and `--smoke` `rc=0` exact `'smoke frames=5 clientWidth=1600 clientHeight=900 minClientWidth=1024 minClientHeight=640 resizeVerified=1 skyVisible=1 stars=109400 uiVerified=1 sessionVerified=1\n'` on install prefix `RealSky.bin`.
+
+#### Post-Revert Verification (E2 Baseline Restored)
+
+- `git restore --source=HEAD` of the 6 candidate files -> `git diff --name-only` before appending log = `[]` (empty). Post-revert Release build `rc=0` (`8.55s`), Debug build `rc=0` (`6.53s`). Post-revert full CTest: Debug `38/38` (`rc=0`, wall `207.52s`, CTest `Total Test time (real) = 207.47 sec`), Release `38/38` (`rc=0`, wall `92.8s`, CTest `Total Test time (real) =  92.75 sec`). `test_doc_audit.py` post-revert `OK`. CTest mtime side effects restored (`0` `c28` mtimes restored; `0` sha mismatches).
+
+#### A/B Execution (3 E3 AMD Repeats at 20 Warmup / 120 Measured Frames vs Retained E2 Baseline; WARP Pixel Coverage)
+
+
+`hw_e3_1` command:
+```bash
+C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\build\Release\TheStarsBenchmark.exe --custom --driver hardware --resolutions 1920x1080,2560x1440,3840x2160 --catalogs proc50k,bundled400k,proc500k --blooms classic,softhdr --sizes legacy,angular --warmup 20 --frames 120 --budget-ms 30000 --capture-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\e3_raw\hw_repeat_1 --output-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e3\variant\hardware\repeat_1
+```
+
+`hw_e3_2` command:
+```bash
+C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\build\Release\TheStarsBenchmark.exe --custom --driver hardware --resolutions 1920x1080,2560x1440,3840x2160 --catalogs proc50k,bundled400k,proc500k --blooms classic,softhdr --sizes legacy,angular --warmup 20 --frames 120 --budget-ms 30000 --capture-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\e3_raw\hw_repeat_2 --output-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e3\variant\hardware\repeat_2
+```
+
+`hw_e3_3` command:
+```bash
+C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\build\Release\TheStarsBenchmark.exe --custom --driver hardware --resolutions 1920x1080,2560x1440,3840x2160 --catalogs proc50k,bundled400k,proc500k --blooms classic,softhdr --sizes legacy,angular --warmup 20 --frames 120 --budget-ms 30000 --capture-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\e3_raw\hw_repeat_3 --output-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e3\variant\hardware\repeat_3
+```
+
+`warp_e3` command:
+```bash
+C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\build\Release\TheStarsBenchmark.exe --custom --driver warp --resolutions 1920x1080,2560x1440,3840x2160 --catalogs proc50k,bundled400k,proc500k --blooms classic,softhdr --sizes legacy,angular --warmup 2 --frames 4 --budget-ms 30000 --capture-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\e3_raw\warp --output-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e3\variant\warp\timing
+```
+
+| E3 run | rc | Wall (s) | warmup/frames | `complete`/`referenceGrade` | Stdout | APPDATA/CWD files |
+|---|---:|---:|---|---|---|---|
+| `hw_e3_1` | 0 | 10.88 | 20/120 | True/False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e3\variant\hardware\repeat_1` | 0/0 |
+| `hw_e3_2` | 0 | 10.73 | 20/120 | True/False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e3\variant\hardware\repeat_2` | 0/0 |
+| `hw_e3_3` | 0 | 10.68 | 20/120 | True/False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e3\variant\hardware\repeat_3` | 0/0 |
+| `warp_e3` | 0 | 60.24 | 2/4 | True/False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e3\variant\warp\timing` | 0/0 |
+
+E3 cross-repeat pixel SHA identity: repeat 2 vs 1 = `36/36`, repeat 3 vs 1 = `36/36` (deterministic). Pack walls `26.86s` (AMD) and `25.81s` (WARP); pixel compare walls `64.23s` (AMD vs E2) and `64.00s` (WARP vs E2). Exact tool command lists in `e3_runs_and_tests.json`.
+
+#### Pixel Comparison vs E2 Same-Driver Baseline and CPU-vs-GPU Arithmetic Explanation
+
+- AMD: `0/36` scenarios bit-identical. Worst `maxAbsDiffByte = 3` (`3/255`), `worstMeanAbsDiffByte = 0.000056584` bytes, `worstRmsByte = 0.007670`. Max changed-pixel fraction `0.000155285` (`0.01553%`). Signed channel diff histogram: `{'-1': 3790, '1': 3620, '-2': 53, '2': 48, '3': 1}`.
+- WARP: `0/36` scenarios bit-identical. Worst `maxAbsDiffByte = 3` (`3/255`), `worstMeanAbsDiffByte = 0.000312500` bytes, `worstRmsByte = 0.017993`. Max changed-pixel fraction `0.000848283` (`0.08483%`). Signed channel diff histogram: `{'-1': 19406, '1': 19294, '2': 254, '-2': 310, '3': 5, '-3': 7}`.
+- CPU-vs-GPU arithmetic difference explanation: in E2 and earlier, HLSL computed `tan(VerticalFovRadians * 0.5f)` and `exp2(Exposure)` using GPU shader intrinsics per vertex. E3 replaced those with CPU CRT `std::tan(float)` and `std::exp2(float)` (`exp2f`) computed once on CPU and passed via CB. CRT libm-style `tanf`/`exp2f` and fxc/GPU intrinsic `tan`/`exp2` differ by ~1 ULP of float32 rounding. That ~1 ULP difference in `tanHalfFovY` slightly shifts projected `ndcX`/`ndcY` (and hence star quad corner positions in NDC/pixel space and PSF sampling) and `angularSigmaPx` slightly shifts `SigmaPixels`, while ~1 ULP difference in `exp2(Exposure)` slightly scales `colorFlux` on every star. Consequently even `Classic` scenarios (whose GPU code path otherwise did not change) are no longer bit-identical (`0/36` bit-identical overall, small ±1..±3 LSB balanced shifts on a tiny fraction of pixels: `>= 99.92%` pixels identical on WARP and `>= 99.98%` on AMD). Validation/clamp/fallback rules and CPU `ProjectStar` were preserved (tests passed), and changes are pure arithmetic-source rounding differences, not a visual change.
+- Visual inspection via `ReadMediaFile` of 1440p images: E2 baseline `experiments/e2/variant/hardware/pixels/2560x1440_bundled400k_softhdr_legacy.png` vs E3 candidate `experiments/e3/variant/hardware/pixels/2560x1440_bundled400k_softhdr_legacy.png` — visually indistinguishable star positions/brightness/bloom; also inspected E3 candidate WARP `experiments/e3/variant/warp/pixels/2560x1440_proc50k_softhdr_legacy.png` (`2560x1440`, `78,913` B) — clean star points, no artifacts.
+
+#### Timing A/B vs E2 Baseline (StarSplat, Total GPU, CPU Submit, Frame Interval)
+
+- `StarSplat` pass `gainPct` (positive = faster) across all 36 scenarios mean/min/max = `[0.036, -1.2116, 1.0737]` (Classic mean `+0.0663%`, SoftHdr mean `+0.0058%`); StarSplat `gain/SE_diff` min/median/max = `[2.3036, -1.6775, 11.4704]`. E2 baseline StarSplat median pass relSD `0.0249%` vs E3 variant median pass relSD `0.0224%` — precomputed uniform values produced **no consistent StarSplat GPU speedup** (`+0.036%` mean on `0.04–0.53 ms` pass = ~`0.000015 ms` change, lost in run-to-run variation and mixed signs).
+- Total `gpuTotalMs` gainPct mean/min/max = `[-0.2953, -1.8144, 0.9367]` (mean `-0.295%` — slightly slower, no improvement; SoftHdr mean `-0.3685%`); mean GPU total base `0.519830` ms vs variant `0.521524` ms. `cpuSubmitMs` gainPct mean/min/max = `[2.3749, -9.3241, 14.1378]` (mean `+2.37%` of tiny ~`0.011 ms` = `+0.00026 ms` absolute; mean base `0.01143` ms vs variant `0.01115` ms; min/max `-9.32%` to `+14.14%` mixed signs on microsecond CPU submit noise). `frameIntervalMs.mean` gainPct mean/min/max = `[0.8904, -0.8428, 3.9151]`.
+- Why neutral: per-vertex expressions `tan(VerticalFovRadians*0.5f)`, `ComputeSigmaPixels()`, and `exp2(Exposure)` depend only on uniform constant-buffer values (`fxc /O3` and/or GPU driver uniform-scalar path already amortizes/hoists constant-only math so it is not on the per-instance throughput critical path, or costs no extra cycles relative to star rotation/dot products and splat setup). Moving them to CPU adds per-frame CPU transcendental work without reducing measured GPU `StarSplat` or total GPU time — matching prompt's revert condition 'Revert if driver optimization already makes this neutral'.
+
+| Scenario ID | E2 StarSplat ms | E3 StarSplat ms | StarSplat gain % | StarSplat gain/SE | Total GPU gain % | CPU submit E2 ms | CPU submit E3 ms | Frame interval gain % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `1920x1080_proc50k_classic_legacy` | 0.05550 | 0.05612 | -1.10 | -0.1 | -1.39 | 0.0101 | 0.0098 | +0.36 |
+| `1920x1080_proc50k_classic_angular` | 0.04600 | 0.04572 | +0.62 | +1.0 | +0.44 | 0.0101 | 0.0096 | +2.07 |
+| `1920x1080_proc50k_softhdr_legacy` | 0.04678 | 0.04734 | -1.21 | -0.3 | -1.81 | 0.0121 | 0.0119 | +2.17 |
+| `1920x1080_proc50k_softhdr_angular` | 0.04574 | 0.04573 | +0.01 | +0.8 | +0.26 | 0.0129 | 0.0118 | +3.92 |
+| `1920x1080_proc500k_classic_legacy` | 0.53303 | 0.53370 | -0.12 | -1.7 | -0.57 | 0.0112 | 0.0100 | +2.23 |
+| `1920x1080_proc500k_classic_angular` | 0.53317 | 0.53338 | -0.04 | -1.5 | -0.42 | 0.0111 | 0.0100 | +2.19 |
+| `1920x1080_proc500k_softhdr_legacy` | 0.53400 | 0.53381 | +0.03 | +3.0 | -0.39 | 0.0139 | 0.0120 | +2.90 |
+| `1920x1080_proc500k_softhdr_angular` | 0.53395 | 0.53379 | +0.03 | +2.3 | -0.34 | 0.0130 | 0.0120 | +1.78 |
+| `1920x1080_bundled400k_classic_legacy` | 0.42463 | 0.42451 | +0.03 | +0.8 | +0.00 | 0.0108 | 0.0099 | +2.24 |
+| `1920x1080_bundled400k_classic_angular` | 0.42473 | 0.42457 | +0.04 | +0.5 | -0.35 | 0.0105 | 0.0104 | +0.45 |
+| `1920x1080_bundled400k_softhdr_legacy` | 0.42524 | 0.42511 | +0.03 | +2.6 | -0.25 | 0.0124 | 0.0129 | -0.11 |
+| `1920x1080_bundled400k_softhdr_angular` | 0.42526 | 0.42509 | +0.04 | +2.9 | -0.53 | 0.0124 | 0.0119 | +1.26 |
+| `2560x1440_proc50k_classic_legacy` | 0.04395 | 0.04348 | +1.07 | +1.2 | +0.94 | 0.0099 | 0.0094 | +1.69 |
+| `2560x1440_proc50k_classic_angular` | 0.04032 | 0.04021 | +0.26 | +0.7 | +0.18 | 0.0100 | 0.0095 | +1.96 |
+| `2560x1440_proc50k_softhdr_legacy` | 0.03924 | 0.03903 | +0.55 | +2.7 | -0.08 | 0.0119 | 0.0116 | +1.88 |
+| `2560x1440_proc50k_softhdr_angular` | 0.03911 | 0.03906 | +0.14 | +0.7 | -0.34 | 0.0119 | 0.0115 | +1.56 |
+| `2560x1440_proc500k_classic_legacy` | 0.52983 | 0.52956 | +0.05 | +4.9 | -0.30 | 0.0106 | 0.0100 | +0.52 |
+| `2560x1440_proc500k_classic_angular` | 0.52983 | 0.52966 | +0.03 | +1.5 | -0.44 | 0.0105 | 0.0100 | +0.25 |
+| `2560x1440_proc500k_softhdr_legacy` | 0.52976 | 0.52956 | +0.04 | +3.8 | -0.30 | 0.0127 | 0.0124 | -0.15 |
+| `2560x1440_proc500k_softhdr_angular` | 0.52982 | 0.52955 | +0.05 | +5.1 | -0.43 | 0.0124 | 0.0132 | -0.84 |
+| `2560x1440_bundled400k_classic_legacy` | 0.42057 | 0.42026 | +0.07 | +1.1 | -0.27 | 0.0101 | 0.0102 | -0.05 |
+| `2560x1440_bundled400k_classic_angular` | 0.42068 | 0.42036 | +0.08 | +3.4 | -0.67 | 0.0100 | 0.0101 | -0.43 |
+| `2560x1440_bundled400k_softhdr_legacy` | 0.42040 | 0.42025 | +0.03 | +3.0 | -0.04 | 0.0124 | 0.0124 | +0.34 |
+| `2560x1440_bundled400k_softhdr_angular` | 0.42027 | 0.42019 | +0.02 | +1.3 | +0.08 | 0.0121 | 0.0119 | +0.80 |
+| `3840x2160_proc50k_classic_legacy` | 0.04179 | 0.04179 | -0.02 | -0.2 | -0.30 | 0.0098 | 0.0099 | -0.51 |
+| `3840x2160_proc50k_classic_angular` | 0.04182 | 0.04178 | +0.10 | +1.6 | +0.33 | 0.0098 | 0.0097 | +0.56 |
+| `3840x2160_proc50k_softhdr_legacy` | 0.04184 | 0.04175 | +0.21 | +10.5 | +0.01 | 0.0122 | 0.0118 | +0.84 |
+| `3840x2160_proc50k_softhdr_angular` | 0.04181 | 0.04181 | +0.01 | +0.1 | -0.74 | 0.0126 | 0.0116 | +2.28 |
+| `3840x2160_proc500k_classic_legacy` | 0.52992 | 0.52973 | +0.04 | +2.1 | -0.19 | 0.0110 | 0.0105 | +0.88 |
+| `3840x2160_proc500k_classic_angular` | 0.52992 | 0.52977 | +0.03 | +4.0 | -0.49 | 0.0105 | 0.0115 | +0.13 |
+| `3840x2160_proc500k_softhdr_legacy` | 0.52990 | 0.52978 | +0.02 | +5.1 | -0.52 | 0.0128 | 0.0134 | -0.51 |
+| `3840x2160_proc500k_softhdr_angular` | 0.52990 | 0.52979 | +0.02 | +2.9 | -0.47 | 0.0127 | 0.0127 | -0.05 |
+| `3840x2160_bundled400k_classic_legacy` | 0.42110 | 0.42103 | +0.02 | +1.3 | -0.15 | 0.0100 | 0.0105 | -0.33 |
+| `3840x2160_bundled400k_classic_angular` | 0.42117 | 0.42102 | +0.04 | +3.5 | -0.34 | 0.0103 | 0.0102 | +0.28 |
+| `3840x2160_bundled400k_softhdr_legacy` | 0.42115 | 0.42105 | +0.02 | +1.1 | -0.29 | 0.0123 | 0.0130 | -0.54 |
+| `3840x2160_bundled400k_softhdr_angular` | 0.42124 | 0.42099 | +0.06 | +11.5 | -0.44 | 0.0125 | 0.0125 | +0.06 |
+
+#### Final Preservation, Cleanup, and Retained Evidence Paths
+
+- Production source state after revert: `git diff --name-only` = `[]` before `PROGRESS_LOG.md` update (only `PROGRESS_LOG.md` modified in tracked tree after this write). `HEAD` = `ba7002b0fe10277c1ae0bbd6abd93f62cf6ab75f` (no commits/pushes). `GATES.md` sha256 `834538ebb328a71459b38d355b36334a189e8b954667a3c24a2edbee8e76ee16` unchanged. Real APPDATA exact (`True`); `Documents/TheStars` absent. All `560` protected files (E0 baseline, E1, E2 variant reports/pixels, prior `build/` dirs, `GATES.md`) verified `0` sha256/size/`mtime_ns` mismatches after `work/` cleanup and before deleting manifest.
+- Cleanup: `work/` now contains ONLY `build` (isolated build tree rebuilt at clean reverted E2 baseline for E4). Temporary raw captures, install prefix, consumer dirs, smoke dirs, isolated APPDATA/CWD dirs, logs/JUnit and scratch JSONs removed after transcription into `experiments/e3/`; `build/e3_baseline_manifest_tmp.json` and `build/e3_fin_tmp.py` removed; `__pycache__` = `0`.
+
+Retained E3 evidence under `build/optimization-ab/experiments/e3/` (`169` files, `34,664,484` bytes = `34.664` MB):
+- `experiments/e3/adjacent_checks.json` — `641` bytes
+- `experiments/e3/e3_ab_analysis.json` — `157,638` bytes
+- `experiments/e3/e3_candidate_files.json` — `765` bytes
+- `experiments/e3/e3_runs_and_tests.json` — `11,253` bytes
+- `experiments/e3/variant/` (`165` files incl. nested repeat report dirs / pixel bundles — full layout mirrors E2 `variant/` structure: `hardware/repeat_{1,2,3}/` 4 reports each, `hardware/pixels/` 73 files, `warp/timing/` 4 reports, `warp/pixels/` 73 files, plus `noise_summary.json`, `pixel_comparison_amd_vs_e2.json`, `pixel_comparison_warp_vs_e2.json`)
