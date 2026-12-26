@@ -1,5 +1,7 @@
 # TheStars Catalog Tools
 
+See [docs/CATALOGS.md](../docs/CATALOGS.md) for the full `STRC` v4–v6 binary layout, catalog asset metadata table, procedural recipe rules, and HYG vs Tycho-2 data licensing details. See [docs/PERFORMANCE.md](../docs/PERFORMANCE.md) for full benchmark timing definitions and reference measurements.
+
 Standard-library Python 3.11+ tools for converting HYG v42 CSV into checked `STRC` catalogs and validating catalog files. No third-party packages, network downloads, or fixed input paths are used by the tools. Run commands from the repository root (use `PYTHONPATH=tools` when importing `thestars` modules directly from Python).
 
 ## Scripts
@@ -102,6 +104,7 @@ CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonE
 - `FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON`: skips git download/update and uses that source directory directly (name matches FetchContent declaration `nlohmann_json`).
 - `FETCHCONTENT_FULLY_DISCONNECTED`: disables all FetchContent download/update steps. Use with `FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON` on a clean build tree, or alone only after the build tree has already populated nlohmann/json.
 - `FETCHCONTENT_BASE_DIR`: optional shared FetchContent `_deps` cache location for reusing a populated checkout across build directories without re-cloning.
+- Clean-tree offline note: on Windows root `CMakeLists.txt` always calls `thestars_acquire_imgui()` and declares `TheStarsGenerator` even when you build only `--target TheStarsGenerate`. On a **brand-new** build directory with no network access, also pass `-DFETCHCONTENT_SOURCE_DIR_IMGUI="C:/path/to/imgui"` (pinned commit `1ddd7ee13d12cf2663ca175141e38398fab39711`) or point `FETCHCONTENT_BASE_DIR` at a `_deps` cache where ImGui is already populated. The nlohmann-only command above also works without ImGui override if `imgui-src` is already present in that build directory's `_deps` or shared `FETCHCONTENT_BASE_DIR`.
 
 ## Building the bundled RealSky asset
 

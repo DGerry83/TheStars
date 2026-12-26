@@ -1998,3 +1998,312 @@ AddressSanitizer runs (`RelWithDebInfo`, `CMAKE_CXX_FLAGS="/fsanitize=address /Z
   ?? tests/Infrastructure.Tests/D3D11NativeSafetyTests.cpp
   ```
   (`CHUNK_C39_CONTRACT.md` is the untracked workflow contract input supplied for C39, present before our edits and left untouched; frozen `GATES.md`, `PROGRESS_LOG.md`, `CHUNK_MAP.md` absent from diff and untracked lists. Nothing committed or pushed.)
+
+## C40 Phase 0 — Onboarding and Mandatory Disagreement Record (2026-12-26)
+
+### Onboarding / Environment Verification (Raw Facts)
+
+| Item | Raw value / result |
+|---|---|
+| Cached `ENVIRONMENT.md` project root | `C:\Users\Matt\source\repos\TheStars` (matches current working directory) |
+| Shell / version | Git Bash `/usr/bin/bash`, GNU bash `5.2.37` (x86_64-pc-msys); native chaining `&&` |
+| Verify probe (`pwd && git status --short --branch` with `&&`) | `rc=0`; stdout `/c/Users/Matt/source/repos/TheStars` and `## main...origin/main` (clean working tree) |
+| Baseline `HEAD` | `1d44f602741f2693722c9b37cb266b79f8768cd7` (`1d44f60 fix(renderer): harden allocation failure paths`), matches `origin/main` |
+| Build tools | VS18 CMake/CTest `4.3.1-msvc1` at `/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/{cmake,ctest}.exe`; MSVC `19.51.36248.0` / toolset `14.51.36231`; Python `3.14.0`; Windows SDK `10.0.26100.0` under `D:\Windows Kits\10` |
+| Pinned dependency checkouts | `build/windows-msvc/_deps/imgui-src` and `nlohmann_json-src` present (C39 verified commits `1ddd7ee13d12cf2663ca175141e38398fab39711` and `55f93686c01528224f448c19128836e7df245f72`; license files `LICENSE.txt` / `LICENSE.MIT` read directly for exact copyright lines) |
+| Retained benchmark evidence | `build/benchmarks/benchmark_report.json`: `complete=True`, `referenceGrade=True`, `mode=full`, `scenarios=32`, `completedScenarioCount=32`, `gpuName=AMD Radeon RX 6750 XT`, `buildConfiguration=Release`, `generatedUtcIso=2026-12-25T22:37:32Z`; `build/benchmarks/smoke` and other 3 root report files present |
+| Retained C39 native audit evidence | `build/native-audit/native-audit-report.json` present and parses; `matrixSummary={'rowsDebug': 42, 'rowsRelease': 42, 'debugPassed': 42, 'debugFailed': 0, 'releasePassed': 42, 'releaseFailed': 0, 'invalid': 0}`, `proposedM11Verdict=PASS` |
+| Current generator captures | `build/generator-validation/performance-tab.png` (`29796` bytes, inspected C37 capture), `preview.bmp` (`5760054` bytes), `validation-report.json` (`43295` bytes); `docs/images/` currently empty; capture method previously used: Win32 `PrintWindow(PW_RENDERFULLCONTENT)` via Python `ctypes` with isolated temp `APPDATA`/CWD and physical input clicks (recorded at `IMPEDIMENTS.md` C37 lines 1483/1497) |
+| Scope directory / write access | `docs/` and `docs/images/` exist; `AGENTS.md` and root files readable; Phase 0 appended to `IMPEDIMENTS.md`; frozen files not edited |
+| Protected baseline recorded (temporary, to delete after final verification) | `build/c40_protected_baseline.json` with sha256/size/`mtime_ns` for `32` protected files across `build/benchmarks`, `build/c28-real-export`, `build/generator-validation`, `build/renderer-validation`, `build/native-audit`, `3` bundled catalog `.bin` files, `3` frozen files, and `3` Python CLI/report files, plus real user APPDATA `session.json`/`settings.json` hashes/sizes/`mtime_ns` (values match C39 baselines) |
+
+### String Inventory Scan Raw Numbers (Pre-Implementation)
+
+- `DESIGN_SPEC.md` Section 7: `7.1` rows = `145` IDs, `7.2` entries = `39` IDs, total = `184` unique IDs, `0` duplicates.
+- `src/Infrastructure/Generator/UiStrings.cpp` entries = `184`, unique `184`, order identical to spec, exact English text mismatches vs Section 7 cells = `0` (`catalog.readOnlyPrefix` value `"[RO] "` matches spec cell `[RO] ` exactly). `UiStrings.h:13` `UiStringCount = 184`.
+- `TextOf("...")` / `DrawTooltip("...")` literal IDs in `src/` not in Section 7 = `0`; `FindUiString("...")` literal IDs not in Section 7 = `0`.
+- Section 7 IDs with `0` literal `"<id>"` references in `src/` outside `UiStrings.cpp` = `24`:
+  - `16` have exact text in active Python CLI named constants (not referenced by C++ string ID): `converter.description`, `converter.input`, `converter.output`, `converter.name`, `converter.limit`, `converter.strict`, `converter.overwrite` (`tools/convert_hyg.py:51-57,93-100`), `validator.description`, `validator.input` (`tools/validate_catalog.py:17-18,38,41`), `cli.conversionSummary`, `cli.catalogWritten`, `cli.outputExists`, `cli.validationPassed`, `cli.validationFailed`, `error.csvRow`, `error.csvEmpty` (`tools/thestars/reports.py:9-15,30-70`).
+  - `8` have neither `src` string-ID reference nor Python constant text binding: `app.title` (window title via wide literal `kWindowTitle[] = L"TheStars Generator"` at `src/Infrastructure/Generator/Win32Window.cpp:34,368`), `catalog.defaultDisplayName` (`"My Starfield"` unused; procedural default name is `"Procedural Sky"` at `src/Core/Generation/ProceduralCatalogGenerator.cpp:239`; Save As uses active `DisplayName + ".bin"` or `"MyStarfield.bin"` at `src/Application/Generator/GeneratorPresenter.cpp:281-283`), `catalog.cancel` (dialog Cancel buttons use `common.cancel` at `src/Infrastructure/Generator/ImGuiGeneratorView.cpp:727,756`), `error.unsupportedCatalog` (template unused; actual C++ `src/Infrastructure/Catalog/StrcReader.cpp:38` message `"STRC version must be 4, 5, or 6"` field `version`, Python `tools/thestars/catalog_format.py:332,409` `unsupported STRC version ...`), `error.malformedCatalog` (template `"Catalog {path} is malformed or truncated: {error}"` unused; actual `StrcReader.cpp:34,42,49,56,61` messages `"STRC magic does not match 0x53545243"`, `"Header flags exceed version mask"`, `"Star count is negative"`, `"File size is smaller than header star count requires"`, `"File has trailing bytes beyond header star count"`), `error.deviceRemoved` (error modal shows `activeError->Message` directly at `ImGuiGeneratorView.cpp:743` with `common.cancel` button at `756`), `error.recreateRenderer` (no such button rendered in error modal), `common.retry` (unused in `src`).
+- Existing string test `tests/Infrastructure.Tests/UiContractTests.cpp:272-351` verifies `184` unique/exact rows, `FindUiString` canonical mapping, descriptor string mappings (`41` direct + `1` `export.format` alias + `2` empty internal = `44` descriptors at `:329-352`), `0` starfield toggles — does NOT contain any referenced-or-explicitly-reserved check (`grep reserved` in string tests = `0`). Note `SettingDescriptor` `UiStringId` values are string-table IDs (e.g. `generation.count` descriptor label ID is `generation.size` at `src/Core/Catalog/SettingDescriptor.cpp:148`), distinct from descriptor IDs.
+
+### Disagreement / Ambiguity Items Submitted for Ruling (`C40-D1`..`C40-D8`)
+
+1. `C40-D1` Installed `find_package` target set lacks `TheStars::Infrastructure` vs STRC loading examples.
+   - Evidence: `cmake/packaging.cmake:9-24` `thestars_install_targets` includes only `TheStarsCore`, `TheStarsApplication`, optional `TheStarsD3D11`, optional `TheStarsGenerator`; `TheStarsGenerate`/`TheStarsBenchmark` install without `EXPORT TheStarsTargets` (`cmake/packaging.cmake:26-31`). `TheStarsInfrastructure` (`CMakeLists.txt:42-61`) is NOT exported/installed and its include dirs are build-only `$<BUILD_INTERFACE:.../src>` (`CMakeLists.txt:50-53`). `examples/MinimalD3D11/CMakeLists.txt:4` links `TheStars::Infrastructure` and `main.cpp:15-16,62-65` uses `StrcCatalogRepository`/`WindowsFileSystem` via source `src/` headers; `examples/MinimalD3D11/README.md:5` calls renderer API "header-only" and says it links only Core + d3d11/dxgi before mentioning Infrastructure.
+   - Disagreement: `CHUNK_C40_CONTRACT.md:33,47` requires complete external `find_package`/`TheStars::Core`/`TheStars::D3D11` path and clean-directory verification of external installed-package instructions; STRC repository loading is unavailable to pure installed-package `find_package` consumers today.
+2. `C40-D2` `docs/` not installed, root `README.md` installed into package root contains source-only links, and design standalone zip layout differs from `cmake --install` tree; AC26 package scope C40 vs C41.
+   - Evidence: `cmake/packaging.cmake:5-7` installs `include/`, ALL `assets/`, and `README.md LICENSE DATA_LICENSE.txt THIRD_PARTY_NOTICES.md CHANGELOG.md` to package root, plus libs/bins (`:17-31`), never `docs/` or `AGENTS.md` or `tools/README.md` or `.flybywire/`. Root `README.md` (installed verbatim as package `README.md`) links `.flybywire/finished/...` (`README.md:11-13`), `AGENTS.md` (`:14`), `tools/README.md` (`:172`) — all absent from an installed package. `DESIGN_SPEC.md:26-35` standalone zip list has 6 entries (only `RealSky.bin` in `assets`), while `DESIGN_SPEC.md:705` AC26 requires package contains executable/data/docs/notices and passes clean extracted smoke (`CHUNK_MAP.md:55-56` assigns final package/AC checks to C41; `CHUNK_C40_CONTRACT.md:12` says do not begin C41 package creation).
+3. `C40-D3` Section 7 IDs defined once/exact (184), but no referenced-or-explicitly-reserved audit exists and 24 IDs lack string-ID references in `src` (16 Python-constant text-bound, 8 unbound).
+   - Evidence: numbers and line refs listed in scan section above; `DESIGN_SPEC.md:707` AC28 requires every Section 7 string ID defined exactly once and referenced or explicitly marked reserved with string inventory test; `CHUNK_C40_CONTRACT.md:42` same. `UiContractTests.cpp:272-351` lacks reservation/reference classification; error dialog dismiss button text is `common.cancel` (`ImGuiGeneratorView.cpp:756`).
+4. `C40-D4` Help menu / About dialog / error dialog behavior differs from Section 7 notes (`help.documentation` "Opens docs", `about.projectLink` "Link").
+   - Evidence: `src/Infrastructure/Generator/ImGuiGeneratorView.cpp:516-525` both `help.documentation` and `help.about` set `ShowAbout_ = true` (neither opens a docs file/URL). About dialog `699-732` renders static `TextUnformatted`/`TextColored` URL text (`709-711`, non-clickable) and `about.licenses` toggles inline bullet list (`711-724`). Error modal `738-757` shows raw `Error.Message` + optional `Field` and a button labeled `common.cancel` (`Cancel`) that just dismisses the dialog.
+5. `C40-D5` Design Section 9.1 defaults/FOV bounds and `examples/MinimalD3D11/README.md` field names/bloom claims disagree with runtime and contract.
+   - Evidence:
+     - `DESIGN_SPEC.md:560` `render.starSizeMode` default `Angular` vs `include/TheStars/Core/RenderSettings.h:37` `SizeMode = StarSizeMode::Legacy`, `:39` `LegacyPixelSigma = 0.5F`, `src/Core/Catalog/SettingDescriptor.cpp:170` `render.starSizeMode` default `StarSizeMode::Legacy`, and contract `CHUNK_C40_CONTRACT.md:35` fresh default Legacy `0.5 px`.
+     - `DESIGN_SPEC.md:617` `camera.verticalFov` range `20–100°` vs `src/Infrastructure/Generator/Win32InputRouter.h:20-21` `kMinVerticalFovDegrees = 1.0F`, `kMaxVerticalFovDegrees = 100.0F` and `Win32InputRouter.cpp:382-386` multiplicative `0.95` notch zoom clamped to `[1, 100]` (`kWheelFovScalePerNotch = 0.95F` `Win32InputRouter.h:19`), pitch clamp `[-89, 89]` (`Win32InputRouter.h:22-23`). API vs UI bounds differ in `SettingDescriptor` (`generation.count` API `1..500000` vs UI `1000..100000` `SettingDescriptor.cpp:148`; `generation.seed` API `0..2147483647` vs UI `0..99999` `:147`).
+     - `examples/MinimalD3D11/README.md:44` writes field-like names `ToneMapping = Off`, `OutputTransform = Linear`, `BloomMode = Classic` (actual fields are `Tonemapping`, `Output`, `Bloom` at `RenderSettings.h:38-41`) and states `"Bloom passes are not applied in C21 (C23 adds bloom/presentation stages)"` — stale C21 stage text while `examples/MinimalD3D11/main.cpp:496-502` sets `settings.Bloom = BloomMode::Classic` with default `BloomIntensity = 0.5F` and current `D3D11Renderer` supports Classic bloom (`D3D11Renderer.h:66`). `main.cpp:569` error text still says `"Unexpected timing validity flag set in C21/C22 renderer"` (first-frame flags `false` so check passes). `README.md:5` "header-only" wording conflicts with compiled `TheStarsD3D11` static lib.
+     - `README.md:73` describes Legacy as `"fixed screen-space point-source Gaussian sigma"` — contract `CHUNK_C40_CONTRACT.md:35` requires explaining Legacy fixed-pixel vs Angular optical sizing without presenting Gaussian PSF as a star's physical disk.
+6. `C40-D6` Package contains all `assets/` (including NonCommercial Tycho-2 data) while root `README.md` Licensing omits Tycho-2, and `THIRD_PARTY_NOTICES.md` omits full MIT license/copyright texts for bundled ImGui/nlohmann in binary installs.
+   - Evidence: `cmake/packaging.cmake:6` installs entire `assets/` tree into every install tree (including `assets/data/hyg_v42_tycho2_400k.csv.gz` and `hyg_v42_tycho2_250k/400k.bin` carrying Tycho-2 CC BY-NC 3.0 IGO NonCommercial terms), whereas `README.md:261-263` Licensing mentions only MIT and HYG CC BY-SA 4.0. `THIRD_PARTY_NOTICES.md:48,56` says Dear ImGui and nlohmann `"License: MIT; the pinned dependency's license text is retained with its source package."` — installed binary package does not include the source packages; full MIT copyright/license lines (`Copyright (c) 2014-2026 Omar Cornut` in `build/windows-msvc/_deps/imgui-src/LICENSE.txt` and `Copyright (c) 2013-2025 Niels Lohmann` in `build/windows-msvc/_deps/nlohmann_json-src/LICENSE.MIT`) are absent from `THIRD_PARTY_NOTICES.md` and root `LICENSE` (`Copyright (c) 2026 DGerry83 and TheStars contributors`), against MIT notice inclusion / AC27 (`DESIGN_SPEC.md:706`) in binary distributions. Also `THIRD_PARTY_NOTICES.md:10` lists local absolute path `C:\Users\Matt\source\repos\CinematicShaders` as Cinematic Shaders Source.
+7. `C40-D7` Public API comment staleness / internal test seams in public header (`RenderSettings.h:32` `"Section 9 rendering defaults"` comment points at spec section whose `starSizeMode` default disagrees with struct; `D3D11Renderer.h:22-35` `Testing` declarations ship in installed public header).
+   - Evidence: `include/TheStars/Core/RenderSettings.h:32-40` comment cites Section 9 defaults while `SettingDescriptor.cpp:170`/`RenderSettings.h:37,39` use user-approved `Legacy`/`0.5`; `include/TheStars/D3D11/D3D11Renderer.h:22-35` declares internal `Testing::*` hooks in public installed header (contract `CHUNK_C40_CONTRACT.md:28` allows public API comment updates only, not signature moves).
+8. `C40-D8` Where C40 link/string/license audit tests live (CTest count stability and `tests/CMakeLists.txt` edits).
+   - Evidence: existing CTest `Python.Smoke` (`tests/CMakeLists.txt:176-186`) runs `python -m unittest discover -s tests/Python.Tests -p test_*.py` with `PYTHONPATH=${PROJECT_SOURCE_DIR}/tools`. Adding `tests/Python.Tests/test_doc_audit.py` runs automatically in CTest `Python.Smoke` with `0` `tests/CMakeLists.txt` edits and keeps CTest count `38`; alternatively a standalone script under `tools/` run only manually would not be enforced by CTest. Contract (`CHUNK_C40_CONTRACT.md:29,46-47`) requires link/string/license checks and full CTest passes without requiring CTest count change.
+
+### Phase 0 State
+
+- Implementation code/docs not started. Phase 0 paused for parent rulings (`ACCEPT` / `REJECT` / `MODIFY` per `C40-D1`..`C40-D8`).
+
+
+### IMP-C40 Ruling Record
+
+| ID | Ruling | Reason / instruction |
+|---|---|---|
+| C40-D1 | ACCEPT | Document installed Core/Application/D3D11 usage with Core-generated catalogs and source-tree Infrastructure STRC loading separately; correct header-only wording and leave packaging for C41. |
+| C40-D2 | ACCEPT | Keep packaging edits and AC26 clean-package verification for C41; audit source links now and record package-safe docs/README requirements for C41. |
+| C40-D3 | ACCEPT | Add the complete 184-ID used/CLI/reserved inventory and mechanical test without changing runtime strings. |
+| C40-D4 | ACCEPT | Document actual About/static URL/error-dismiss behavior without runtime UI changes in C40. |
+| C40-D5 | ACCEPT | Treat current code and bug contracts as authoritative; correct example field names/bloom text, distinguish API/UI bounds, and clarify PSF versus physical disk. |
+| C40-D6 | ACCEPT | Embed the exact pinned ImGui/nlohmann MIT texts, clarify the local source reference, and make Tycho-2 NonCommercial terms explicit in README and notices. |
+| C40-D7 | ACCEPT | Update comments only; mark public Testing declarations as internal unsupported seams without changing signatures. |
+| C40-D8 | ACCEPT | Add stdlib Python documentation/string/license audits to existing Python.Smoke (CTest remains 38) and leave AC26/package AC27 completion for C41. |
+
+## C40 Consumer and User Documentation — Raw Implementation and Verification Evidence (2026-12-26)
+
+### Scope and Ruling Implementation Map (`C40-D1`..`C40-D8` all ACCEPTED, `IMP-C40 Ruling Record` above)
+
+| Ruling | Implemented outcome | Verification evidence |
+|---|---|---|
+| `C40-D1` | `docs/INTEGRATION.md` documents installed exported targets (`TheStars::Core`, `TheStars::Application`, `TheStars::D3D11`, `TheStars::TheStarsGenerator`) separately from source-only `TheStars::Infrastructure` STRC loading; clean external `find_package` sample links `TheStars::Core` and `TheStars::D3D11` only and builds catalog via Core `ProceduralCatalogGenerator`; `examples/MinimalD3D11/README.md` corrected ("header-only" removed; exact link list `TheStars::Core TheStars::D3D11 TheStars::Infrastructure` explained with source-only Infrastructure adapter). `cmake/packaging.cmake` untouched. | External sample extracted verbatim from `docs/INTEGRATION.md` and built/run from clean dirs (raw below). `MinimalD3D11` built and run from clean CWDs (raw below). |
+| `C40-D2` | `cmake/packaging.cmake` 0 edits; source-tree relative links added to `README.md` with explicit source-tree link note; `docs/VALIDATION.md` §8.2 records all package-layout/AC26 items and exact broken installed README link counts for C41. No AC26 clean-package pass claimed. | Installed prefix inspection raw counts below; link audit over source-tree docs passes `97/97` relative links. |
+| `C40-D3` | Full 184-ID Section 7 inventory in `docs/VALIDATION.md` (`<!-- STRING_INVENTORY_TABLE_START -->`..`END` markers) with statuses `used-runtime-id` (`160`), `used-cli-constant` (`16`), `reserved` (`8`), each reserved row with reason and owner; no runtime string or Python CLI string changes. | `test_doc_audit.py` verifies 184 definitions/exact text/order, classification partition `160+16+8=184`, Python constant text equality and usage count, reserved reason/owner, and cell-for-cell table match with `expected_table_rows()`. |
+| `C40-D4` | `docs/GENERATOR.md` documents exact Help -> Documentation / About behavior, static URL colored text, licenses toggle bullets, `Cancel` close, and error modal showing raw `Error.Message` + `Field` with single `common.cancel` (`Cancel`) dismiss button. Runtime UI code unchanged. | Source lines cited in docs; interactive capture of Help menu and About modal opened via `Help -> Documentation` visually verified (metrics below). |
+| `C40-D5` | Docs treat runtime code and user-approved fixes as authoritative (`Legacy` `0.5 px` fresh default, `1–100°` zoom, `0.95` notch factor, `±89°` pitch, API vs UI bounds distinguished in tables; older design §9.1 `Angular`/`20–100°` noted as superseded). `examples/MinimalD3D11/README.md` uses exact field names `Tonemapping`/`Output`/`Bloom` and removes stale C21/C23 bloom-not-applied text (documents Classic with `BloomIntensity=0.5` default and `LegacyPixelSigma=1.0` example override). PSF kernel vs physical disk clarified in `README.md`, `INTEGRATION.md`, `GENERATOR.md`, `RenderSettings.h` comment. Finished `DESIGN_SPEC.md` left unedited. | `examples/MinimalD3D11/README.md` and `RenderSettings.h`/`D3D11Renderer.h` diffs comment/docs-only (`0` code line changes in headers — verified `git diff` below). `SettingDescriptor.cpp` and `RenderSettings.h` values cited match file lines. |
+| `C40-D6` | `THIRD_PARTY_NOTICES.md` embeds verbatim MIT copyright + license text for Dear ImGui (`Copyright (c) 2014-2026 Omar Cornut`) and nlohmann/json (`Copyright (c) 2013-2025 Niels Lohmann` — header `MIT License` with no trailing space) from pinned `_deps` files; Cinematic Shaders local machine path replaced with provenance note without inventing URL; Tycho-2 NonCommercial terms explicit in `THIRD_PARTY_NOTICES.md`, `README.md`, `CATALOGS.md`, `GENERATOR.md` with both source URLs and license URLs and `cmake --install` all-`assets/` scope note. | `test_doc_audit.py` license tests verify MIT block count (`2` permission sentences, `2` AS-IS warranty sentences), copyright lines, all 4 canonical URLs across `DATA_LICENSE.txt`/`THIRD_PARTY_NOTICES.md`/`CATALOGS.md`/`README.md`, `"not cc by-sa"` in notices, and zero unqualified `CC BY-SA-only` claims. Existing `test_license_documents_carry_both_licenses_distinctly` in `test_build_expanded_sky.py` also passes (in 131/131 discovery and CTest `Python.Smoke`). |
+| `C40-D7` | Comments-only updates on `include/TheStars/Core/RenderSettings.h` and `include/TheStars/D3D11/D3D11Renderer.h` (`Testing` namespace marked internal unsupported test-only seams); signatures untouched. `INTEGRATION.md` also warns consumers not to call `Testing::*`. | `git diff` of both headers shown to contain only `//` comment additions/removals; full Debug & Release builds pass `0` errors `0` `warning C`. |
+| `C40-D8` | `tests/Python.Tests/test_doc_audit.py` added (`9` stdlib `unittest` methods), auto-discovered by existing CTest `Python.Smoke`; `0` edits to `tests/CMakeLists.txt`, CTest count stays `38`. | CTest `-N` = `Total Tests: 38` both configs; `Python.Smoke` passes in full CTest Debug (`67.88s`) and Release (`22.42s`); standalone `test_doc_audit.py` runs `Ran 9 tests ... OK`. |
+
+### Files Created / Changed and Final SHA-256 / Size
+
+All files LF only (`CRLF=0`, `CR=0`), `0` trailing-whitespace lines, `0` U+FFFD characters (verified programmatically on all 12 text files below). No runtime C++ implementation `.cpp` files changed; no `tests/CMakeLists.txt`, `CMakeLists.txt`, `cmake/packaging.cmake`, `cmake/dependencies.cmake`, `GATES.md`, `PROGRESS_LOG.md`, or `CHUNK_MAP.md` changes.
+
+| File | Bytes | SHA-256 | Dimensions (PNG) |
+|---|---:|---|---|
+| `docs/INTEGRATION.md` (new) | `49,292` | `c6e1b4c501d75fa8665730a0c0d185467b294139285eb559ff987134cd264d95` | — |
+| `docs/GENERATOR.md` (new) | `113,531` | `a59069adeaa48d42581843c639f7a53fdac83a6d5f7a25ba46cea467a5310397` | — |
+| `docs/CATALOGS.md` (new) | `50,503` | `a873fce766f366dcff9c9f19f038e55748e0b463ce205b676307c015315f60e3` | — |
+| `docs/PERFORMANCE.md` (new) | `64,721` | `ce42ccbbfea7afe05cf2a1b7d9535047b87e2f24a1614a57cce694a0b4ac3d31` | — |
+| `docs/VALIDATION.md` (new) | `79,362` | `1883d88f7486ddb944ccbf81461b9598a942c852767bc8d1ea2bd1693896914e` | — |
+| `docs/images/starfield-view.png` (new) | `125,205` | `686ef88a1d525c41abff41a9e0f478fffee0f8ce0dd52280fddcffd8fdd0bb43` | `1600 x 900` |
+| `docs/images/performance-view.png` (new) | `98,002` | `cc32c028f2a68bfcd8f1ff8ed05777068fdd52a1f44fcd0d3e906648ef1d29ae` | `1600 x 900` |
+| `docs/images/export-view.png` (new) | `89,416` | `7def9325feabbac1c6471a5ec529e92b362d034ff3f24ebe944c9a6a8202e9e4` | `1600 x 900` |
+| `tests/Python.Tests/test_doc_audit.py` (new) | `25,403` | `9fa50f8b004fc1b2625b43eb5ca2b5063b36d36dbefec0f77159b39d7c55bb7c` | — |
+| `README.md` (updated: guide links, source-tree link note, PSF clarification, distinct licensing + install all-assets scope) | `35,895` | `7c77970411ca7dd163774fcdb2fc3313fbb3d6459e7a58e1f71281896cd61546` | — |
+| `tools/README.md` (updated: guide links and clean-tree offline ImGui note) | `18,064` | `709f244e6e23f9742cc4075a7c6438fd80a92b67884a9a11b46b3410f2c13848` | — |
+| `examples/MinimalD3D11/README.md` (updated: link scope, field names, bloom text, clean CWD runs, exact stderr lines, links, licenses) | `13,629` | `107529242e2e6957c446d8afbbcdd03f8931fe8f4927a2795f910b1902fd5dc2` | — |
+| `THIRD_PARTY_NOTICES.md` (updated: full MIT blocks for ImGui/nlohmann, Cinematic Shaders provenance note, NonCommercial text) | `6,285` | `7024be508b9c9f0d8bde766af5c2bdac6850378cc25d124e97f8b45106e918ee` | — |
+| `include/TheStars/Core/RenderSettings.h` (comments only) | `2,170` | `5c50117c10e84bfb4f81995205523e3b0d0764b45ab08597a09fa7f26c3b5d48` | — |
+| `include/TheStars/D3D11/D3D11Renderer.h` (comments only above `namespace Testing`) | `7,202` | `6e1a62e94002ba11f51012bb6664e076b777153fffc51e9c25e65342bb53a608` | — |
+
+Header `git diff` verification: both header diffs contain only `//` comment lines (`RenderSettings.h` comment block above `float Exposure` and `D3D11Renderer.h` 2 added comment lines above `namespace Testing`); `0` declarations/signatures/field defaults changed.
+
+### Mechanical Audits and Python Unit Tests
+
+`tests/Python.Tests/test_doc_audit.py` contains `9` test methods across 3 classes:
+- `Section7StringInventoryAuditTests` (`4`): exact 184 spec IDs/text vs `UiStrings.cpp` (`184` rows, same order, `0` text diffs) and `UiStringCount = 184`; exhaustive classification counts `used-runtime-id=160`, `used-cli-constant=16`, `reserved=8`, `unclassified=0` with Python constant exact text equality and constant occurrence count `>= 2`; zero unknown literal IDs for `TextOf`/`FindUiString`/`UiText` in `src/`, descriptor checks (`44` rows, `2` empty `UiStringId` = `generation.algorithmVersion` and `camera.verticalFov`, `1` `export.format` alias, `41` direct resolving in Section 7, `generation.size` alias check); full `184`-row Markdown table in `docs/VALIDATION.md` compared cell-for-cell to `expected_table_rows()`.
+- `DocumentationLinkAndTargetAuditTests` (`2`): relative Markdown links and `#anchor` slugs on `9` docs (`README.md`, `tools/README.md`, `examples/MinimalD3D11/README.md`, `THIRD_PARTY_NOTICES.md`, and the 5 `docs/*.md` guides) — exact scan counts: `97` inline Markdown links checked, all `97` local relative links resolved to existing files and all `#fragment` links matched computed GitHub-style heading slugs (`0` broken links, `0` broken anchors, `0` plain `http://` links); CMake target declarations/ALIAS names and `packaging.cmake` `thestars_install_targets` block verified (`TheStarsInfrastructure` absent from install target set, `Core`/`D3D11`/`Generator` present); `12` tracked doc-mentioned asset/config/schema paths verified on disk.
+- `LicenseAndImageAuditTests` (`3`): distinct CC BY-SA 4.0 and CC BY-NC 3.0 IGO URLs/source URLs and `NonCommercial`/`not cc by-sa` strings, zero unqualified `cc by-sa-only` or `cc by-sa 4.0-only` phrases; embedded ImGui/nlohmann MIT texts and copyright lines, pinned commits in notices, project MIT in `LICENSE`; exact 3 PNG files in `docs/images/` with PNG signature, IHDR `1600x900`, size `>10000`, and Markdown references in `GENERATOR.md`.
+
+Command outputs:
+- `python tests/Python.Tests/test_doc_audit.py -v`: `Ran 9 tests in 0.216s` -> `OK` (run again after last doc sentence edit: `Ran 9 tests in 0.222s` -> `OK`; post-cleanup run below).
+- Full Python discovery `PYTHONPATH=tools python -m unittest discover -s tests/Python.Tests -p test_*.py`: exit `0`, output tail `Ran 131 tests in 60.289s` / `OK` (`122` pre-existing Python tests + `9` new C40 audit tests, `0` failures/errors). Also run via CTest `Python.Smoke` inside full CTest Debug and Release and passed in both (`67.88s` Debug, `22.42s` Release).
+
+### Full Build, CTest `-N`, and Full CTest Results (`build/c40-verify` Clean Offline Build Tree)
+
+Configure (offline, local pinned `_deps` source dirs):
+```bash
+cmake --preset windows-msvc -B build/c40-verify -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+  -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON="C:/Users/Matt/source/repos/TheStars/build/windows-msvc/_deps/nlohmann_json-src" \
+  -DFETCHCONTENT_SOURCE_DIR_IMGUI="C:/Users/Matt/source/repos/TheStars/build/windows-msvc/_deps/imgui-src"
+# CFG_RC=0
+```
+Full builds (all targets incl `TheStarsMinimalD3D11`):
+- Debug `cmake --build build/c40-verify --config Debug`: `rc=0`, `warning C` count `0`.
+- Release `cmake --build build/c40-verify --config Release`: `rc=0`, `warning C` count `0`.
+
+CTest inventory `-N` (both `-C Debug` and `-C Release`): last lines `Test #37: CLI.TheStarsGenerate`, `Test #38: CLI.TheStarsBenchmark`, `Total Tests: 38` (unchanged from C39 baseline `38`).
+
+Full sequential CTest `--output-on-failure`:
+- Debug: `rc=0`, `wall=249.07s`, tail verbatim:
+  ```text
+  38/38 Test #38: CLI.TheStarsBenchmark ................................   Passed   55.84 sec
+
+  100% tests passed, 0 tests failed out of 38
+
+  Total Test time (real) = 248.90 sec
+  ```
+  Key individual tests: `#4 Python.Smoke` Passed `67.88 sec`; `#15 Infrastructure.D3D11GpuTimerTests` Passed `12.24 sec`; `#16 Infrastructure.D3D11NativeSafetyTests` Passed `10.62 sec`.
+- Release: `rc=0`, `wall=93.04s`, tail verbatim:
+  ```text
+  38/38 Test #38: CLI.TheStarsBenchmark ................................   Passed   22.42 sec
+
+  100% tests passed, 0 tests failed out of 38
+
+  Total Test time (real) =  93.00 sec
+  ```
+  Key individual tests: `#4 Python.Smoke` Passed `22.42 sec`; `#15 Infrastructure.D3D11GpuTimerTests` Passed `11.27 sec`; `#16 Infrastructure.D3D11NativeSafetyTests` Passed `9.40 sec`.
+
+### Release Install and External Consumer Verification (Clean Temp Dirs)
+
+`cmake --install build/c40-verify --config Release --prefix <build/c40_work/v1/install_prefix>`: `rc=0`.
+- Header count under `<prefix>/include`: `21` `.h` files.
+- Imported targets parsed from installed `lib/cmake/TheStars/TheStarsTargets.cmake`: `['TheStars::Core', 'TheStars::Application', 'TheStars::D3D11', 'TheStars::TheStarsGenerator']` (exact 4).
+- `INTERFACE_LINK_LIBRARIES` lines in installed targets file: `INTERFACE_LINK_LIBRARIES "TheStars::Core"` (`Application`), `INTERFACE_LINK_LIBRARIES "TheStars::Core;d3d11;dxgi"` (`D3D11`); `Core` has none. `TheStars::Infrastructure` absent from imported targets.
+- `docs_dir_installed`: `False` (confirms `docs/` not installed by current `packaging.cmake`).
+- `assets_expanded_250k_present`: `True`; `assets_csv_gz_present`: `True` (confirms install tree includes expanded NonCommercial files — documented).
+- Root `THIRD_PARTY_NOTICES.md` installed contains both ImGui copyright (`True`) and nlohmann copyright (`True`); `DATA_LICENSE.txt` present (`True`).
+- Installed `README.md` relative links measured inside installed prefix: `14` relative Markdown link occurrences broken (`11` unique target paths):
+  - Full 14-link list recorded raw: `.flybywire/finished/2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md`, `.flybywire/finished/2026-12-24_NewProject_TheStars/PLANNING_WORKSHEET.md`, `.flybywire/finished/2026-12-24_NewProject_TheStars/IMPLEMENTATION_PLAN.md`, `AGENTS.md`, `docs/INTEGRATION.md`, `docs/GENERATOR.md`, `docs/CATALOGS.md`, `docs/PERFORMANCE.md`, `docs/VALIDATION.md`, `tools/README.md`, `examples/MinimalD3D11/README.md`, `tools/README.md`, `tools/README.md`, `docs/CATALOGS.md`.
+  - C41 handoff action: install referenced files (`docs/`, `tools/README.md` etc.) or stage a package-specific `README.md` and re-run link audit inside extracted package (recorded in `VALIDATION.md` §8.2).
+- Installed `<prefix>/bin/TheStarsGenerator.exe` run from temp CWD with isolated `APPDATA`/`THESTARS_SMOKE_APPDATA_DIR`:
+  - `--version`: `rc=0`, `stdout='TheStars Generator 0.1.0\n'`, `stderr=''`.
+  - `--smoke`: `rc=0`, `stdout` exact expected line (`smoke_stdout_exact=True`), `stderr=''`, `cwd_leftovers=[]`, `candidate1_exists=True` (`<prefix>/assets/catalogs/RealSky.bin` exists for `<prefix>/bin` exe), isolated smoke app-data files `['session.json', 'settings.json']`.
+
+External `find_package` consumer extracted verbatim from `docs/INTEGRATION.md` fenced `cmake` (`project(TheStarsExternalConsumer`) and `cpp` (`EXTERNAL_CONSUMER_OK`) blocks into clean `<work>/consumer_src`, built into clean `<work>/consumer_build` against installed `<prefix>`, executed from separate fresh empty `<work>/consumer_clean_cwd`:
+- `cfg_rc=0`, `build_rc=0`, `build_warnings_c=0`, `run_rc=0`, `stderr=""`, `clean_cwd_entries_after_run=[]`.
+- Exact stdout:
+  ```text
+  EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144
+  ```
+
+### `MinimalD3D11` Clean-Directory Runs (Explicit Paths from Fresh CWD)
+
+Built targets from `build/c40-verify` (clean build tree full Debug and Release builds). Executables run with `cwd` set to fresh empty temp folders (all default outputs and BMPs written only inside temp work dir):
+
+| Config | Asset input | Exit code | `stderr` length | Output BMP bytes | `RESULT` fields |
+|---|---|---:|---:|---:|---|
+| Debug | `RealSky.bin` (temp output) | `0` | `0` | `8,294,454` | `driver=HARDWARE width=1920 height=1080 stars=109400 heroes=492 catalogStars=109400 visibleStars=12471 frameSequence=1 countsValid=1 stateRestored=1 bmpBytes=8294454` |
+| Release | `RealSky.bin` (temp output) | `0` | `0` | `8,294,454` | `driver=HARDWARE ... stars=109400 ... visibleStars=12471 frameSequence=1 countsValid=1 stateRestored=1 bmpBytes=8294454` |
+| Release | `hyg_v42_tycho2_250k.bin` (temp output) | `0` | `0` | `8,294,454` | `driver=HARDWARE ... stars=250000 heroes=492 ... visibleStars=30440 frameSequence=1 countsValid=1 stateRestored=1 bmpBytes=8294454` |
+| Release | `hyg_v42_tycho2_400k.bin` (temp output) | `0` | `0` | `8,294,454` | `driver=HARDWARE ... stars=400000 heroes=492 ... visibleStars=48246 frameSequence=1 countsValid=1 stateRestored=1 bmpBytes=8294454` |
+
+Edge behavior checks (`MinimalD3D11` Release):
+- 3 user arguments -> exit `2`, stderr first line exact `TheStarsMinimalD3D11 error: Usage: TheStarsMinimalD3D11 [catalog.bin] [output.bmp]`.
+- Input == output tested on a **temporary** `2`-star `.bin` copy (never on a bundled catalog) -> exit `1`, stderr `TheStarsMinimalD3D11 error: Input catalog path and output BMP path must differ\n`, `temp_input_unchanged=True` (SHA-256 before == after).
+- Zero args from repository root CWD -> `rc=0`, default `build/minimal-realsky.bmp` size `8,294,454` bytes; file removed right after verification (`default_removed=True`; did not exist before run).
+- Zero args from fresh empty CWD -> exit `1`, stderr `Catalog repository Load(assets/catalogs/RealSky.bin) failed [code=6]: Failed to open file for reading [path=assets/catalogs/RealSky.bin] [platformCode=3]` — confirms CWD-relative default behavior documented in README and `MinimalD3D11` README.
+
+### Catalog Python Tools and `TheStarsGenerate` CLI Verification
+
+All temporary `.bin` outputs written into `build/c40_work` and deleted after hashing/checking (none left behind). No bundled `.bin` inputs modified (32-file manifest sha256 check confirms).
+
+- Python `--help` on all 4 Python tools (`convert_hyg.py`, `validate_catalog.py`, `build_real_sky.py`, `build_expanded_sky.py`): all exit `0`, `stderr_len=0`, stdout first lines `usage: convert_hyg.py [-h] -i INPUT -o OUTPUT [--name NAME] [--limit LIMIT] [--strict] [--overwrite]`, `usage: validate_catalog.py [-h] input`, `usage: build_real_sky.py [-h] -i INPUT -o OUTPUT [--overwrite]`, `usage: build_expanded_sky.py [-h] -i INPUT -o OUTPUT_DIR [--limit LIMIT] [--overwrite]`.
+- `validate_catalog.py` on all 3 bundled `.bin` assets -> `3` `rc=0` lines:
+  ```text
+  Validation passed: assets/catalogs/RealSky.bin (109400 stars).
+  Validation passed: assets/catalogs/hyg_v42_tycho2_250k.bin (250000 stars).
+  Validation passed: assets/catalogs/hyg_v42_tycho2_400k.bin (400000 stars).
+  ```
+- `convert_hyg.py --input tests/data/synthetic_stars.csv --output <temp> --limit 2` -> `rc=0`, stdout:
+  ```text
+  Converted 4 stars; skipped 6 rows.
+  Wrote <temp>/synth2.bin (2 stars).
+  ```
+  File size `352` bytes (`256 + 2*48`), `validate_catalog.py` `rc=0` `Validation passed: <temp>/synth2.bin (2 stars).` Demonstrates `<accepted>=4` pre-limit vs `<written>=2` post-limit distinction documented in `CATALOGS.md`.
+- `convert_hyg.py --input assets/data/hyg_v42_tycho2_400k.csv.gz --output <temp> --limit 5000 --name "Doc Verify 5000"` -> `rc=0`, stdout:
+  ```text
+  Converted 400000 stars; skipped 0 rows.
+  Wrote <temp>/exp5000.bin (5000 stars).
+  ```
+  File size `240,256` bytes (`256 + 5000*48`), validator `rc=0` `Validation passed: <temp>/exp5000.bin (5000 stars).` Repeat same command **without** `--overwrite` -> exit `1`, stderr exact `Output exists: <temp>/exp5000.bin. Use --overwrite to replace it.`, existing file SHA-256 unchanged `True`.
+- `TheStarsGenerate.exe assets/config/default.recipe.json <temp>/gen_a.bin` (no `--overwrite` needed on fresh path) -> `rc=0`, stdout `Generated 50000 stars to <temp>/gen_a.bin`; `validate_catalog.py` `rc=0` `Validation passed: <temp>/gen_a.bin (50000 stars).`; file size `2,400,256` bytes (`256 + 50000*48`).
+  - Repeat to same path without `--overwrite` -> `rc=1`, stderr exact `Output file already exists (pass --overwrite to replace): <temp>/gen_a.bin`, original file preserved.
+  - Second clean process run to a different fresh path `gen_b.bin` -> `rc=0`, SHA-256 of `gen_a.bin` and `gen_b.bin` byte-identical `True`.
+  - `TheStarsGenerate.exe --help` -> exit `2`, `stdout=""`, `stderr` exact `Usage: TheStarsGenerate <recipe.json> <output.bin> [--overwrite]\n`.
+
+### Native `TheStarsBenchmark` CLI Verification (Isolated Temp `--output-dir`s Only — Retained `build/benchmarks` Untouched)
+
+Binary tested: `build/c40-verify/Release/TheStarsBenchmark.exe` (freshly built Release from current tree). CWD for runs was `build/c40_work/bench_verify`.
+
+| Run | Args | Exit code | Wall (s) | Stdout / stderr raw | Report / directory evidence |
+|---|---|---:|---:|---|---|
+| Version | `--version` | `0` | `0.146` | stdout `'TheStarsBenchmark 0.1.0\n'`, stderr `''` | No files written |
+| Help | `--help` | `2` | `0.141` | `stdout=''`, stderr exact two lines: `TheStarsBenchmark benchmark CLI help\nTheStarsBenchmark (--full \| --smoke) --output-dir <dir> [--driver hardware\|warp] [--warmup N] [--frames N] [--budget-ms N] [--sync-timeout-ms N] [--catalog-dir <dir>] [--overwrite]\n` | Matches doc verbatim |
+| Invalid `--full` + WARP | `--full --driver warp --output-dir <temp>/usage_full_warp_should_not_exist` | `2` | `0.137` | stderr line 1 `--full reference matrix requires hardware driver; use --smoke --driver warp for WARP correctness.` + usage line | `dir_created=False` (`0` files/dirs created) |
+| Hardware smoke (default `--driver hardware`) | `--smoke --output-dir <temp>/smoke_hw` | `0` | `1.427` | stdout exact `TheStarsBenchmark complete: mode=smoke scenarios=16/16 referenceGrade=0 outputDir=<path>\n`, `stderr=''` | JSON `complete=True`, `referenceGrade=False`, `mode='smoke'`, `driverRequest='hardware'`, `16/16`, `len_scenarios=16`, resolutions `[(1920,1080), (3840,2160)]`, catalog keys `['bundled400k', 'proc50k']`, `warmupSet=[3]`, `framesSet=[12]`, `buildConfiguration='Release'`, `isHardware=True` |
+| Overwrite refusal (repeat above smoke output dir with explicit `--driver hardware`, no `--overwrite`) | `--smoke --driver hardware --output-dir <same smoke_hw>` | `1` | `1.399` | `stdout=''`, stderr exact `Write benchmark reports failed: Report output file already exists (pass --overwrite to replace): <path>/smoke_hw/benchmark_report.json\n` | All `4` report files SHA-256 before == after (`True`, `len=4`). Wall `1.399s` comparable to initial smoke `1.427s` — confirms refusal checked at report write time after scenarios run (as documented) |
+| WARP smoke | `--smoke --driver warp --output-dir <temp>/smoke_warp` | `0` | `22.266` | stdout `TheStarsBenchmark complete: mode=smoke scenarios=16/16 referenceGrade=0 outputDir=...`, `stderr=''` | `complete=True`, `referenceGrade=False`, `driverRequest='warp'`, `16/16`, `warmupSet=[2]`, `framesSet=[6]`, `isHardware=False` |
+| Full hardware reference run | `--full --driver hardware --output-dir <temp>/full_hw` | `0` | `7.303` | stdout exact `TheStarsBenchmark complete: mode=full scenarios=32/32 referenceGrade=1 outputDir=<path>\n`, `stderr=''` | JSON `complete=True`, `referenceGrade=True`, `mode='full'`, `driverRequest='hardware'`, `32/32`, `len_scenarios=32`, `gpuName='AMD Radeon RX 6750 XT'`, `buildConfiguration='Release'`, every scenario `frameIntervalMs.count = 120` and `gpuTotalMs.count = 120` (`frameCountsSet=[120]`, `gpuCountsSet=[120]`) |
+
+Retained `build/benchmarks` (8 files incl `smoke/`) verified untouched: `0` sha/size mismatches and `0` `mtime_ns` mismatches before or after all C40 runs (preservation check below).
+
+### Interactive Generator Control Exercise and Image Capture Evidence
+
+Build used for captures: fresh `build/c40-verify/Release/TheStarsGenerator.exe` (compiled from current source tree, Release, `0` warnings C). Capture method: Python stdlib `ctypes` Win32 (`PrintWindow` with `PW_RENDERFULLCONTENT` (`0x2`) into a `CreateDIBSection` top-down 32-bit DIB of full outer window size, then cropped to exact pure client rectangle computed from `ClientToScreen(0,0)` minus `GetWindowRect` top-left and `GetClientRect` size -> exact `1600 x 900` client pixels, `off_x=8`, `off_y=31`, `outer=1616 x 939`), encoded as lossless truecolor RGB PNG (`bit depth 8`, `color type 2`, filter byte `0` per row, `zlib` compression). All runs used isolated temporary `APPDATA` (`<work>/session1/appdata` and `<work>/session2/appdata`) and temp CWD with all three `THESTARS_*` variables removed from child environment. Each session loaded bundled `RealSky.bin` (`109,400` real-sky stars — no synthetic sky used or represented as real).
+
+Programmatic interaction and process results (raw JSON metrics from scripts, before temp files deleted):
+
+Session 1 (`build/c40_work/session1`, first run):
+- `client_w=1600`, `client_h=900`.
+- F1 keypress (`keybd_event VK_F1`) panel background `#161A1F` sample counts: before `87720` -> after F1 (hidden) `0` -> after F1 again (restored) `87720`. Proves F1 hides settings panel/status and restores them while top menu bar stays.
+- Performance tab clicked at client `(1383, 52)` (`SetCursorPos` + `mouse_event` left down/up) -> Performance tab selected (visually confirmed in capture).
+- Reset Statistics button auto-located by full-width widget color run (`340` px wide at `(1410, 482)` in session 1 pre-crop coords) and clicked -> immediate sampled pixel diff `191`, subsequent frames render normally; process then `WM_CLOSE` -> `process_exit_rc = 0`, clean exit wrote isolated `<appdata>/TheStars/settings.json` (`schemaVersion=1`, `11` keys) and `session.json` (`schemaVersion=1`, `activeCatalogPath` = bundled `.../assets/catalogs/RealSky.bin`, `camera.verticalFovDegrees=60.0`). Isolated app-data only.
+
+Session 2 (`build/c40_work/session2`, pure-client crop final images and menu/About exercise):
+- Geometry raw: `outer_w=1616`, `outer_h=939`, `off_x=8`, `off_y=31`, `client=[1600, 900]`.
+- Menu label bright-pixel x clusters on pure client image: `[[13, 28], [46, 70], [89, 121], [139, 161]]` (`File`, `View`, `Export`, `Help`).
+- F1 panel bg sample counts: before `85948` -> hidden `0` -> restored `85948`.
+- Performance tab click `(1383, 52)` -> `performance-view.png` captured before Reset test; Reset button located at `(1410, 452)` (`run=340` px) and clicked -> immediate sampled pixel diff `1053`, frames continue (`process rc=0` on exit).
+- Export tab click `(1330, 52)` -> `export-view.png` (`Export` tab header highlighted, `Export Cubemap` controls).
+- Help menu clicked at measured `Help` text center `help_x = 150`, client `(150, 14)` -> Help menu opened (`help_open_client.png` visually inspected: dropdown lists `Documentation` and `About TheStars`; text row bands `[[41, 48], [64, 72]]`).
+- Clicked first menu item (`Documentation`) at `(175, 44)` -> opened **About TheStars** modal (`about_client.png` visually inspected via `ReadMediaFile`): title `About TheStars`, line `Version 0.1.0`, line `Project repository`, colored text URL `https://github.com/DGerry83/TheStars`, button `View licenses and attribution`, button `Cancel` — confirms `C40-D4` / `GENERATOR.md` documentation of actual behavior. (Both temporary `help_open_client.png` and `about_client.png` were inspected and are deleted with `build/c40_work` cleanup — not added to `docs/images`.)
+- Session 2 ended via `PostMessageW(WM_CLOSE)` -> `rc = 0` (clean exit `0` with modal closed via window teardown path). Note: About modal was open when `WM_CLOSE` was sent and clean exit still succeeded with `rc=0`. (Also note `VALIDATION.md` §5.2 wording says modal exercised non-destructively — it was opened and closed via clean window close.)
+
+Final `docs/images/` PNGs visually inspected after pure-client recapture (all 3 via `ReadMediaFile`, sizes and SHA-256 in file table above and in `docs/VALIDATION.md` image audit table):
+- `docs/images/starfield-view.png` (`1600x900`): Starfield tab active, `HYG v42 Full Catalog (Real Sky)` active, `Legacy (pixels)` `0.50` Star Softness (`0.5 px` fresh default), `Exposure 3.00`, `Bloom Threshold 8.00`, `Bloom Intensity 1.00`, `Soft HDR`, `ACES`, `Read-Only Protection` checked, real-sky point stars, bottom-left toast and bottom status bar `Loaded HYG v42 Full Catalog (Real Sky) (109400 stars).` — no non-client title bar, no modal.
+- `docs/images/performance-view.png` (`1600x900`): Performance tab active, values visible in capture (`Catalog Stars 109400`, `Visible Stars 12448`, `Resolution 1600 x 900`, `Frame Time 16.83 ms`, `Frames Per Second 59.4`, `GPU Total 1.57 ms`, `Star Splat 0.67 ms`, `Bloom Prefilter 0.05 ms`, `Horizontal Blur 0.47 ms`, `Vertical Blur 0.15 ms`, `Upscale 0.10 ms`, `Composite 0.11 ms`), no `CPU Generation` row, `GPU Timings` checked, `Reset Statistics` button, status bar at bottom. (Numbers are local live values, not asserted as universal constants; `test_doc_audit.py` checks format/dimensions/references not exact ms floats.)
+- `docs/images/export-view.png` (`1600x900`): Export tab active (`Export` tab highlighted), `Output Folder` path display (`C:\Users\Matt\Documents\TheStars\Exports` resolved default — folder NOT created because export never clicked: verified `os.path.exists('C:/Users/Matt/Documents/TheStars')` is `False` after session 1; re-checked after session 2 in cleanup check below), `Face Size 1024`, `File Format PNG`, `Include Generation Recipe` checked, `Export Cubemap` enabled.
+- Exact `docs/images/*.png` set is only those 3 files (no `.png` leftovers in `docs/images/`; `test_doc_audit` asserts exact sorted set).
+
+### Documented Controls vs Unexercised Interactive Actions (Scope Honesty)
+
+- Exercised in live interactive sessions via physical Win32 input above: startup real-sky render, F1 toggle hide/show (verified by pixel metrics), Starfield/Performance/Export tab clicks (visually verified), Performance `Reset Statistics` click (pixel diff + continued rendering), `Help` menu open and `Help -> Documentation` click opening About modal (both visually inspected), and clean window close via `WM_CLOSE` (`rc=0`) with isolated `settings.json` and `session.json` written and validated.
+- Also exercised in process runs: `TheStarsGenerator --version` and `--smoke` on installed and build-tree binaries (`rc=0` exact lines). Destructive file dialogs (native `Open`/`Save`/`Delete`/folder picker GUI actions) and full interactive click-through of Generate/Cancel worker jobs in a GUI window were **not** driven by blind pixel clicks during C40; their behavior is verified by existing native CTest suites (`PresenterTests`, `ExportTests`, `SessionTests`, `RecipeTests`, `UiContractTests`, `GeneratorViewTests`, shell smoke script with unsaved/overwrite/async checks, and `FolderDialogSmoke`) which all passed `38/38` in full Debug and Release CTest, plus `--smoke`'s built-in worker responsiveness/supersession/cancellation/real-sky restoration checks which passed on multiple runs. File open dialogs involve native OS modal UI that is covered by project smoke automation; no claim is made here of blind-clicking native file dialog buttons.
+
+## C40 Gate Verdicts and Milestone Proposal (No Frozen File Edits)
+
+| Gate / Acceptance Criterion / Milestone | Proposed verdict | Raw evidence basis and boundary |
+|---|---|---|
+| `G2` (contract exists and reviewed before implementation) | `PASS` | `CHUNK_C40_CONTRACT.md` present at baseline `1d44f60`; Phase 0 disagreements submitted and parent appended `IMP-C40 Ruling Record` (`C40-D1`..`D8` all `ACCEPT`) before any C40 code/doc edits. |
+| `G3` (zero-error build and required focused tests recorded) | `PASS` | Clean offline `build/c40-verify` Debug and Release full builds `rc=0` with `warning C = 0`; full CTest Debug `38/38` (`248.90s`) and Release `38/38` (`93.00s`); `test_doc_audit` `9/9` pass standalone and inside `Python.Smoke`; external `find_package` sample and MinimalD3D11 clean runs all pass. |
+| `G6` (project invariants intact: Core deps, STRC goldens, determinism, native state/allocation/resource checks, dependency/license audit) | `PASS` | Full CTest `38/38` both configs (includes Core dependency tests, STRC codec golden tests, determinism tests, native safety/timer/renderer tests); `0` runtime source logic changes (`0` changes to `src/` and `tools/*.cpp` and `tests/*.cpp`); header diffs comments-only; pinned `imgui`/`nlohmann` `HEAD`s unchanged; license audit checks pass. |
+| `AC28` (Section 7 string IDs defined exactly once and referenced or explicitly reserved; string inventory test) | `PASS` | `160` `used-runtime-id` + `16` `used-cli-constant` (exact text bound in active Python CLI constants) + `8` `reserved` with explicit reason/owner = `184`; `0` duplicates, `0` text mismatches, `0` unknown literal IDs; mechanical `test_doc_audit.py` runs in `Python.Smoke` CTest. Documented in `VALIDATION.md`. |
+| `AC27` (source/distribution notices — C40 source and install-prefix notice scope) | `PASS` for source and `cmake --install` prefix notices; **full staged binary zip AC27 final check left to C41** | `THIRD_PARTY_NOTICES.md` now embeds full MIT texts for Dear ImGui and nlohmann and is installed by `packaging.cmake` alongside `LICENSE` and `DATA_LICENSE.txt`; install-prefix verification confirmed all three present with MIT copyrights and both data license URLs/notices. Final C41 staged zip audit still required in C41 per `C40-D8` ruling. |
+| `AC26` (package required executable/data/docs/notices and clean extracted directory smoke) | **Deferred to C41 — not claimed** (per `C40-D2`/`C40-D8`) | `packaging.cmake` unchanged in C40 (`docs/` not installed; installed `README.md` has `14` broken relative link occurrences / `11` unique target paths in install prefix; final standalone zip layout C41 scope). Complete `docs/*.md` and images ready in source tree for C41 packaging; `cmake --install` prefix itself runs `--version` and `--smoke` cleanly (`rc=0`, exact output, verified above). |
+| `M11` | `PASS` (preserved from C39, re-verified unaffected) | C39 `PROGRESS_LOG.md` already records `M11: PASS`; C40 touched `0` runtime/profiler/native files and full `D3D11GpuTimerTests`, `D3D11NativeSafetyTests`, `CLI.TheStarsBenchmark` all pass again in CTest `38/38`; retained `build/benchmarks` and `build/native-audit` byte- and mtime-identical. |
+| `M12` | **`PENDING C41`** (proposed C40 chunk verdict `Done`/`PASS` for lead review) | `CHUNK_MAP.md:158` and plan milestone 12 require `C40-C41` and all 28 acceptance criteria; C40 completes documentation, comments, notices cross-references, example guide, real images, and string/link/license audits, leaving C41 packaging and AC26/final package AC27 to C41. |
+
+### Proposed `PROGRESS_LOG.md` C40 Row (for lead to apply after review — not written by us)
+
+```text
+| C40 | Done | Complete guides docs/INTEGRATION.md, GENERATOR.md, CATALOGS.md, PERFORMANCE.md, VALIDATION.md; 3 real generator PNGs in docs/images; comment-only API comments, corrected notices with embedded ImGui/nlohmann MIT texts, example/root/tools READMEs; 184-ID used/CLI/reserved string inventory + Python doc/string/license/image audit test in Python.Smoke; IMP-C40 Ruling Record | Clean offline Debug/Release builds 0 errors 0 warnings C; CTest 38/38 each (248.90s/93.00s, Python.Smoke incl 131 Python tests OK); verbatim find_package consumer cfg/build/run rc=0 warnings C 0; MinimalD3D11 clean-CWD runs pass; benchmark smoke hw/WARP and full hw 32/32 referenceGrade runs into temp dirs + overwrite refusal verified; generator F1/tabs/Reset/Help->About/clean exit exercised; 32 protected files and real APPDATA unchanged; frozen files untouched | G2: PASS; G3: PASS; G6: PASS; AC28: PASS; AC27 (source/install notices): PASS; M11: PASS preserved; M12: PENDING C41 | Documentation and audits complete; package layout/docs install and README package links left for C41 per rulings; final package AC26/AC27 in C41 |
+```
+
+### Concerns Carried Forward (Raw Facts)
+
+1. **AC26 and final staged-package AC27 intentionally open for C41**: current `cmake --install` omits `docs/` and installs root `README.md` verbatim (`14` relative link occurrences / `11` unique target paths unresolved inside clean install prefix: `.flybywire/...` x3, `AGENTS.md`, `docs/*.md` x5, `tools/README.md` x3, `examples/MinimalD3D11/README.md`). C41 should install referenced docs or stage package-safe README and re-audit links inside extracted zip. C41 also decides `docs/` install rules, flat zip vs `bin/` layout (`DESIGN_SPEC` §1.4 6-entry list vs `cmake --install` tree — both resolve `RealSky.bin` via candidates 2 and 1 respectively, verified `FindBundledRealSkyPath` lines and benchmark `ResolveBundled400kPath` code), and whether to include or prune expanded Tycho-2 NonCommercial files from pure-HYG distributions (`packaging.cmake:6` currently copies all `assets/` into every install prefix; all docs now explicitly warn about NonCommercial data in install trees).
+2. **Documented current UI display quirks left unchanged in C40 (per `C40-D4` ruling)**: `Help -> Documentation` opens the About dialog (no docs browser opened); About URL is static colored text (non-clickable); Export tab on `ExportJobState::Complete` renders raw `status.exportComplete` text twice with literal `{path}` unsubstituted (while status bar and toast show formatted path text via notification match); error modal dismiss button label is `common.cancel` (`Cancel`) and has no `Retry`/`Recreate Renderer` buttons. All explicitly documented in `GENERATOR.md` and string audit reasons. Also `ExportCoordinator` writes PNGs sequentially per file with per-file atomicity (not all-or-nothing across 6 faces on mid-export failure; optional recipe JSON written last after 6 PNGs) — documented in `GENERATOR.md` §8.5.
+3. **String IDs bound by Python constant text vs C++ ID lookup**: `16` Section 7 IDs are used in Python CLI help/messages by exact English text via named constants (`convert_hyg.py`, `validate_catalog.py`, `reports.py`) rather than C++ string IDs; `test_doc_audit.py` verifies exact text equality and active usage so docs/tests enforce this. `8` reserved IDs have no ID or constant binding and carry explicit reasons/owners. Runtime `app.title` is wide literal `kWindowTitle`; `catalog.defaultDisplayName` text `"My Starfield"` unused (`Procedural Sky` used). Parent/lead can decide future binding or cleanup post-C40 if desired.
+4. **Historical C37 anomaly root cause still unconfirmed (carried from C39, unchanged in C40)**: C39 non-reproduction evidence and `build/native-audit/native-audit-report.json` untouched and verified byte-identical; C39 production fixes untouched (`0` runtime `.cpp` changes in C40). Native audit JSON `proposedM11Verdict` remains `"PASS"`.
+5. **STRC round-trip edge notes documented honestly in `CATALOGS.md`**: STRC stores 32-bit legacy `hip` (`SourceRecordId` bit-63 zero-HIP values depend on file record ordinal on reload — Python CSV pre-sort `row_index` synthesis can differ from post-sort file ordinal for HIP-less rows once written, then stable across STRC reloads); `metadata.Origin` reloads as `Procedural` if `IsProcedural` flag else `Hyg` (`Legacy`/`Synthetic` map to `Hyg`); `RecipeVersion` and full 22-field recipe not stored in STRC (`RecipeVersion` becomes `std::nullopt` on reload); runtime `CatalogId` not stored in STRC and re-minted on each fresh `CatalogLoader`/`CatalogPublisher` load (raw `StrcCatalogRepository::Load` returns `CatalogId{}`). Also `examples/MinimalD3D11/main.cpp:569` failure text string still says `"C21/C22 renderer"` (only printed on an unexpected check failure; `main.cpp` intentionally left untouched per accepted `C40-D5`).
+6. **Git state left for lead**: no commit, no push, frozen `GATES.md`/`PROGRESS_LOG.md`/`CHUNK_MAP.md` untouched, `DESIGN_SPEC.md`/`IMPLEMENTATION_PLAN.md` untouched. Temporary C40 build/work dirs and caches cleaned (post-cleanup confirmation appended below after cleanup completes). New untracked deliverables intended for lead review/add: `docs/*.md` (5 new), `docs/images/*.png` (3 new), `tests/Python.Tests/test_doc_audit.py` (1 new); modified files: `README.md`, `tools/README.md`, `examples/MinimalD3D11/README.md`, `THIRD_PARTY_NOTICES.md`, `include/TheStars/Core/RenderSettings.h`, `include/TheStars/D3D11/D3D11Renderer.h`, `IMPEDIMENTS.md`.
+
+### C40 Post-Cleanup Confirmation (2026-12-26)
+
+- Final pre-deletion manifest check before removing `build/c40_protected_baseline.json`: `32` protected files `sha256`/size/`mtime_ns` mismatches = `0` (`[]`). Real APPDATA `session.json` and `settings.json` unchanged (`True`, exact SHA-256/size/`mtime_ns` values as baseline). `C:\Users\Matt\Documents\TheStars` existence = `False` (capture Export tab path display never created a user folder).
+- Removed temporary directories `build/c40-verify` and `build/c40_work` (containing temp install prefix, external consumer source/build dirs, MinimalD3D11 temp CWDs/BMPs, benchmark smoke/warp/full temp outputs, UI session1/session2 captures and temp menu/about inspection PNGs, CTest logs and JSON results already transcribed above), removed temp files `build/c40_protected_baseline.json`, `build/c40_configure.log`, `build/c40_build_rel.log`, `build/c40_build_dbg.log`, `build/c40_bench_table.md`, `build/c40_clean_perf.py`.
+- Removed bytecode cache dirs `tools/__pycache__`, `tools/thestars/__pycache__`, `tests/Python.Tests/__pycache__` (`git ls-files` confirmed `0` tracked `.pyc`/`__pycache__` files before removal; post-cleanup `find tools tests -type d -name __pycache__` count = `0`).
+- Post-cleanup audit run with bytecode writing disabled: `python -B tests/Python.Tests/test_doc_audit.py -v` -> `Ran 9 tests in 0.214s` / `OK` (`0` cache dirs regenerated).
+- `build/` top-level entries after cleanup: `['benchmarks', 'c28-real-export', 'generator-validation', 'native-audit', 'renderer-validation', 'windows-msvc']` (original 5 dirs + retained C39 `native-audit` only; no C40 temp build dirs left).
+- `git diff --check` exit code: `0`. No commit, no push performed.

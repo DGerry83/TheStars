@@ -13,6 +13,16 @@ Implementation is in progress. TheStars Generator now launches an interactive DP
 - [Implementation plan](.flybywire/finished/2026-12-24_NewProject_TheStars/IMPLEMENTATION_PLAN.md)
 - [Agent instructions](AGENTS.md)
 
+## Documentation Guides
+
+- [Consumer integration guide](docs/INTEGRATION.md) — CMake targets, `find_package`, caller-owned D3D11, coordinates, render settings, state/thread/device-loss contracts, profiling API.
+- [Generator user guide](docs/GENERATOR.md) — controls, workflows, defaults, save/unlock, generation, export, dialogs, performance tab, troubleshooting.
+- [Catalogs and tools](docs/CATALOGS.md) — STRC v4–v6 format, conversion/validation/build CLIs, recipes, determinism, data licensing.
+- [Performance and benchmarks](docs/PERFORMANCE.md) — timing definitions, deferred query validity, benchmark commands, report schema, reference measurements.
+- [Validation and string inventory](docs/VALIDATION.md) — verification commands, retained evidence locations, and the complete 184-ID Section 7 string audit.
+
+Additional guides: [catalog tools README](tools/README.md) and [MinimalD3D11 external example README](examples/MinimalD3D11/README.md). (Links above are source-tree relative; `cmake --install` currently installs root `README.md` without `docs/` or `tools/README.md` — package guide installation is handled in C41.)
+
 ## Requirements
 
 - Windows 10/11 x64 for the generator and D3D11 renderer.
@@ -70,7 +80,7 @@ TheStarsGenerator --smoke      # runs fixed verification frames on the bundled r
 - Layout: 28 px top menu bar, 24 px bottom status bar, full remaining viewport (always rendering the active sky — there is no starfield enable toggle), and an opaque right settings panel defaulting to `380 px` (resizable `320–520 px`) with `Starfield`, `Export`, and `Performance` tabs. Starfield sections run in order: Star Catalog, Rendering (including catalog rotation), Main Generation, Advanced Generation.
 - Export defaults to `Documents/TheStars/Exports` when no folder is saved. Export and Save overwrite prompts use confirmation dialogs; destructive Delete and Read-Only Unlock require confirmation and cannot target the bundled `RealSky.bin`.
 - **Save / Save As persist catalog rotation and explicit unlock**: saving writes the current view rotation into the saved catalog's immutable metadata (preserving ID, recipe version, star records, display name, origin, and provenance) and publishes the saved snapshot as active on owner-thread publication success. Explicit **Unlock for Editing** followed by a successful save also persists `ReadOnly = false`; protected Save As copies keep `ReadOnly = true` while still saving current rotation, and protected in-place Save remains rejected. Successful save clears unsaved/dirty state (rotation edits track dirty independently and revert cleanly), resets temporary unlock, and updates matching catalog-list metadata; repository or publication failures preserve prior active/publisher/path/protection/dirty state.
-- Fresh sessions default Star Size Mode to **Legacy** with `LegacyPixelSigma = 0.5 px` (fixed screen-space point-source Gaussian sigma that stays sharp during zoom, matching the KSP constant-pixel profile); **Angular** sizing remains selectable. Fresh sessions start at `60°` vertical FOV and zoom multiplicatively between `1°` and `100°` (`60°` inward notch gives `57°`); existing valid sessions restore their saved star size mode, render settings, and camera FOV unchanged without a schema-version change (`schemaVersion` stays `1`).
+- Fresh sessions default Star Size Mode to **Legacy** with `LegacyPixelSigma = 0.5 px` — a fixed screen-space Gaussian PSF kernel sigma that stays sharp during zoom (a point-source spread profile for unresolved stars, **not** a star's physical disk diameter); **Angular** sizing (optical angular PSF sigma in arcminutes scaled by FOV and resolution) remains selectable. Fresh sessions start at `60°` vertical FOV and zoom multiplicatively between `1°` and `100°` (`60°` inward notch gives `57°`); existing valid sessions restore their saved star size mode, render settings, and camera FOV unchanged without a schema-version change (`schemaVersion` stays `1`).
 - `--smoke` never writes the real user `%APPDATA%`: it uses an isolated temporary app-data root unless `THESTARS_SMOKE_APPDATA_DIR` is set (treated as the app-data base containing `TheStars/`). Setting `THESTARS_PREVIEW_BMP_PATH` during `--smoke` writes a top-down 32-bit BMP of the rendered real sky and UI to that explicit path. Tests always set these paths to isolated temporary directories.
 
 | Input | Action |
@@ -260,4 +270,7 @@ Core has no third-party dependencies. Infrastructure JSON persistence uses nlohm
 
 ## Licensing
 
-Original code is available under the MIT license in `LICENSE`. HYG-derived real-sky catalogs are separately licensed under CC BY-SA 4.0 as described in `DATA_LICENSE.txt`. Third-party credits are recorded in `THIRD_PARTY_NOTICES.md`.
+- **Code**: original code is MIT-licensed (`LICENSE`). Third-party MIT notices for Dear ImGui and nlohmann/json are included in full in `THIRD_PARTY_NOTICES.md` (which is installed alongside `LICENSE` in `cmake --install` trees).
+- **HYG-only data** (`assets/catalogs/RealSky.bin`): derived from HYG Database v42 (Astronexus, including ESA Hipparcos-associated data), licensed **CC BY-SA 4.0** (<https://creativecommons.org/licenses/by-sa/4.0/>, source <https://github.com/astronexus/HYG-Database>). Attribution and share-alike apply; no Tycho-2 NonCommercial restriction applies to `RealSky.bin`.
+- **Expanded HYG + Tycho-2 data** (`hyg_v42_tycho2_250k.bin`, `hyg_v42_tycho2_400k.bin`, `assets/data/hyg_v42_tycho2_400k.csv.gz`): combine HYG v42 (**CC BY-SA 4.0**) with non-Hipparcos **Tycho-2** rows (**CC BY-NC 3.0 IGO**, <https://creativecommons.org/licenses/by-nc/3.0/igo/>, source <https://cdsarc.cds.unistra.fr/viz-bin/cat/I/259>). These files are **not CC BY-SA-only** and carry the **NonCommercial restriction**. Verbatim notices are in `assets/data/hyg_v42_tycho2_NOTICE.txt` and `assets/data/Tycho2_ReadMe.txt`.
+- **Install-tree scope**: current `cmake --install` (`cmake/packaging.cmake`) copies **all** of `assets/` into the install prefix, so install trees include those Tycho-2 NonCommercial files even when only HYG-only `RealSky.bin` is used by default. Distribution of an install tree must retain `LICENSE`, `DATA_LICENSE.txt`, and `THIRD_PARTY_NOTICES.md` and comply with both data licenses. Procedurally generated catalogs not derived from HYG are original works (`DATA_LICENSE.txt`). Full terms and notice links: `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, and [Catalogs and tools](docs/CATALOGS.md).

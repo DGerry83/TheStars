@@ -19,6 +19,8 @@ class D3D11Renderer;
 class IGpuTimerQueryBackend;
 struct D3D11FaultContext;
 
+// Internal test-only fault-injection seams. They are not part of the supported consumer API,
+// are not thread-safe with concurrent Render calls, and must not be called by external clients.
 namespace Testing
 {
 void SetSimulatedRenderFailureForTesting(D3D11Renderer* renderer, long failureHresult);

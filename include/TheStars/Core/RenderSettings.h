@@ -30,8 +30,12 @@ enum class OutputTransform
 
 struct RenderSettings
 {
-    // Section 9 rendering defaults (linear bloom values, EV exposure, arcminute angular sigma, pixel legacy sigma).
-    // Catalog rotation and read-only state live in CatalogMetadata (C03).
+    // Struct defaults below are the C++ baseline values (SizeMode Legacy, LegacyPixelSigma 0.5 px,
+    // SoftHdr bloom, ACES tonemapping, sRGB output); SizeMode Legacy 0.5 px is also the generator's
+    // fresh-session default after user-approved updates (supersedes older spec Section 9 Angular text).
+    // Sigma values are Gaussian point-spread kernel widths, never a star's physical disk diameter.
+    // Linear bloom values, EV exposure, arcminute angular sigma, pixel legacy sigma.
+    // Catalog rotation and read-only state live in CatalogMetadata.
     float Exposure = 3.0F;
     StarSizeMode SizeMode = StarSizeMode::Legacy;
     float AngularSigma = 1.0F;

@@ -52,7 +52,7 @@ Each chunk owns a narrow module or cohesive file set. `Contract output / verific
 | C37 | GPU timing and performance view | Vertical slice | `D3D11GpuTimer.h/.cpp`, statistics interfaces/view updates; timing tests | Valid total/per-pass timings with disjoint handling; performance tab displays values | High | M11 | Done |
 | C38 | Benchmark runner and reporting | Consumer | `IClock.h`, `SystemClock.h/.cpp`, `BenchmarkRunner.h/.cpp`; benchmark output/docs | Documented 1080p/4K and catalog-size reports with reference hardware, including `assets/catalogs/hyg_v42_tycho2_400k.bin` (400k stars); reproducible benchmark run passes | Med | M11 | Done |
 | C39 | Native safety fault-injection audit | Integration | Renderer/resource/timer tests and minimal fixes within those modules | Partial construction, teardown, state restoration, device removal, zero steady-state allocation, leak checks pass | High | M11 | Done |
-| C40 | Consumer and user documentation | Integration | `docs/`, README/example guide, API comments, licensing/string cross-references | Complete approved guides and minimal example instructions; documentation/link/string audits pass | Med | M12 | Pending |
+| C40 | Consumer and user documentation | Integration | `docs/`, README/example guide, API comments, licensing/string cross-references | Complete approved guides and minimal example instructions; documentation/link/string audits pass | Med | M12 | Done |
 | C41 | Release package and final acceptance | Integration | Packaging/build files, notices/changelog, release verification outputs | Clean package passes all 28 acceptance criteria and contains required files/notices | High | M12 | Pending |
 
 ### Dependency Graph
