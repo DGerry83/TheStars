@@ -1,4 +1,5 @@
 #include "benchmark_io.h"
+#include "benchmark_capture.h"
 
 #include "Application/Performance/IClock.h"
 #include "Infrastructure/Catalog/StrcCatalogRepository.h"
@@ -45,8 +46,9 @@ using Microsoft::WRL::ComPtr;
 using namespace TheStars;
 
 constexpr const char* kUsageLine =
-    "Usage: TheStarsBenchmark (--full | --smoke) --output-dir <dir> [--driver hardware|warp] "
-    "[--warmup N] [--frames N] [--budget-ms N] [--sync-timeout-ms N] [--catalog-dir <dir>] [--overwrite]";
+    "Usage: TheStarsBenchmark (--full | --smoke | --custom) --output-dir <dir> [--driver hardware|warp] "
+    "[--warmup N] [--frames N] [--budget-ms N] [--sync-timeout-ms N] [--catalog-dir <dir>] [--capture-dir <dir>] "
+    "[--resolutions <WxH[,WxH...]>] [--catalogs <keys>] [--blooms <modes>] [--sizes <modes>] [--overwrite]";
 constexpr const char* kBundledCatalogFileName = "hyg_v42_tycho2_400k.bin";
 constexpr std::size_t kEventRingSize = 8;
 constexpr int kMaxFramesInFlight = 2;
@@ -57,19 +59,34 @@ struct CliOptions
 {
     bool Full = false;
     bool Smoke = false;
+    bool Custom = false;
     bool Overwrite = false;
     bool HasDriver = false;
     bool HasWarmup = false;
     bool HasFrames = false;
     bool HasBudgetMs = false;
     bool HasSyncTimeout = false;
+    bool HasResolutions = false;
+    bool HasCatalogs = false;
+    bool HasBlooms = false;
+    bool HasSizes = false;
+    bool HasCaptureDir = false;
     std::string DriverRequest = "hardware";
     std::string OutputDir;
     std::string CatalogDir;
+    std::string ResolutionsArg;
+    std::string CatalogsArg;
+    std::string BloomsArg;
+    std::string SizesArg;
+    std::string CaptureDir;
     int Warmup = 0;
     int Frames = 0;
     double BudgetMs = 0.0;
     double SyncTimeoutMs = 0.0;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> Resolutions;
+    std::vector<std::string> CatalogKeys;
+    std::vector<BloomMode> Blooms;
+    std::vector<StarSizeMode> SizeModes;
 };
 
 void PrintUsageWithError(std::string_view detail)
@@ -92,6 +109,46 @@ bool ParseBoundedInt(std::string_view text, long long minValue, long long maxVal
     return true;
 }
 
+bool SplitCommaTokens(std::string_view text, std::vector<std::string>& out)
+{
+    out.clear();
+    if (text.empty()) return false;
+    std::size_t start = 0;
+    while (true)
+    {
+        const std::size_t comma = text.find(',', start);
+        const std::size_t end = (comma == std::string_view::npos) ? text.size() : comma;
+        if (end == start) return false;
+        out.emplace_back(text.substr(start, end - start));
+        if (comma == std::string_view::npos) break;
+        start = comma + 1;
+    }
+    return true;
+}
+
+bool ParseResolutionList(std::string_view text, std::vector<std::pair<std::uint32_t, std::uint32_t>>& out)
+{
+    std::vector<std::string> tokens;
+    if (!SplitCommaTokens(text, tokens) || tokens.size() > 8) return false;
+    out.clear();
+    for (const auto& tok : tokens)
+    {
+        const std::size_t xPos = tok.find('x');
+        if (xPos == std::string::npos || tok.find('x', xPos + 1) != std::string::npos) return false;
+        int w = 0;
+        int h = 0;
+        if (!ParseBoundedInt(std::string_view(tok).substr(0, xPos), 64, 8192, w)) return false;
+        if (!ParseBoundedInt(std::string_view(tok).substr(xPos + 1), 64, 8192, h)) return false;
+        const auto pair = std::make_pair(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+        for (const auto& existing : out)
+        {
+            if (existing == pair) return false;
+        }
+        out.push_back(pair);
+    }
+    return true;
+}
+
 int ParseCli(int argc, char* argv[], CliOptions& out, bool& handledEarly)
 {
     handledEarly = false;
@@ -109,12 +166,12 @@ int ParseCli(int argc, char* argv[], CliOptions& out, bool& handledEarly)
     }
     if (argc < 2)
     {
-        PrintUsageWithError("Missing required --full or --smoke mode and --output-dir.");
+        PrintUsageWithError("Missing required --full, --smoke, or --custom mode and --output-dir.");
         handledEarly = true;
         return 2;
     }
 
-    std::array<bool, 9> seenFlags{};
+    std::array<bool, 15> seenFlags{};
     auto markSeen = [&](int slot, std::string_view flagName) -> bool
     {
         if (seenFlags[static_cast<std::size_t>(slot)])
@@ -138,6 +195,11 @@ int ParseCli(int argc, char* argv[], CliOptions& out, bool& handledEarly)
         {
             if (!markSeen(1, arg)) return 2;
             out.Smoke = true;
+        }
+        else if (arg == "--custom")
+        {
+            if (!markSeen(9, arg)) return 2;
+            out.Custom = true;
         }
         else if (arg == "--output-dir")
         {
@@ -223,6 +285,61 @@ int ParseCli(int argc, char* argv[], CliOptions& out, bool& handledEarly)
             }
             out.CatalogDir = argv[++i];
         }
+        else if (arg == "--resolutions")
+        {
+            if (!markSeen(10, arg)) return 2;
+            if (i + 1 >= argc || argv[i + 1][0] == '\0')
+            {
+                PrintUsageWithError("--resolutions requires a non-empty comma-separated WxH list.");
+                return 2;
+            }
+            out.ResolutionsArg = argv[++i];
+            out.HasResolutions = true;
+        }
+        else if (arg == "--catalogs")
+        {
+            if (!markSeen(11, arg)) return 2;
+            if (i + 1 >= argc || argv[i + 1][0] == '\0')
+            {
+                PrintUsageWithError("--catalogs requires a non-empty comma-separated catalog key list.");
+                return 2;
+            }
+            out.CatalogsArg = argv[++i];
+            out.HasCatalogs = true;
+        }
+        else if (arg == "--blooms")
+        {
+            if (!markSeen(12, arg)) return 2;
+            if (i + 1 >= argc || argv[i + 1][0] == '\0')
+            {
+                PrintUsageWithError("--blooms requires a non-empty comma-separated list (classic,softhdr).");
+                return 2;
+            }
+            out.BloomsArg = argv[++i];
+            out.HasBlooms = true;
+        }
+        else if (arg == "--sizes")
+        {
+            if (!markSeen(13, arg)) return 2;
+            if (i + 1 >= argc || argv[i + 1][0] == '\0')
+            {
+                PrintUsageWithError("--sizes requires a non-empty comma-separated list (legacy,angular).");
+                return 2;
+            }
+            out.SizesArg = argv[++i];
+            out.HasSizes = true;
+        }
+        else if (arg == "--capture-dir")
+        {
+            if (!markSeen(14, arg)) return 2;
+            if (i + 1 >= argc || argv[i + 1][0] == '\0')
+            {
+                PrintUsageWithError("--capture-dir requires a non-empty path argument.");
+                return 2;
+            }
+            out.CaptureDir = argv[++i];
+            out.HasCaptureDir = true;
+        }
         else if (arg == "--overwrite")
         {
             if (out.Overwrite)
@@ -239,15 +356,30 @@ int ParseCli(int argc, char* argv[], CliOptions& out, bool& handledEarly)
         }
     }
 
-    if (out.Full == out.Smoke)
+    const int modeCount = (out.Full ? 1 : 0) + (out.Smoke ? 1 : 0) + (out.Custom ? 1 : 0);
+    if (modeCount != 1)
     {
-        PrintUsageWithError("Exactly one of --full or --smoke must be specified.");
+        PrintUsageWithError("Exactly one of --full, --smoke, or --custom must be specified.");
         return 2;
     }
     if (out.OutputDir.empty())
     {
         PrintUsageWithError("--output-dir is required and must be explicit.");
         return 2;
+    }
+    if (!out.Custom)
+    {
+        const char* disallowedFlag = nullptr;
+        if (out.HasResolutions) disallowedFlag = "--resolutions";
+        else if (out.HasCatalogs) disallowedFlag = "--catalogs";
+        else if (out.HasBlooms) disallowedFlag = "--blooms";
+        else if (out.HasSizes) disallowedFlag = "--sizes";
+        else if (out.HasCaptureDir) disallowedFlag = "--capture-dir";
+        if (disallowedFlag != nullptr)
+        {
+            PrintUsageWithError(std::string(disallowedFlag) + " is only valid with --custom.");
+            return 2;
+        }
     }
     if (out.Full && out.DriverRequest == "warp")
     {
@@ -261,15 +393,119 @@ int ParseCli(int argc, char* argv[], CliOptions& out, bool& handledEarly)
         if (!out.HasFrames) out.Frames = 120;
         if (!out.HasBudgetMs) out.BudgetMs = 30000.0;
     }
-    else
+    else if (out.Smoke)
     {
         if (!out.HasWarmup) out.Warmup = (out.DriverRequest == "warp") ? 2 : 3;
         if (!out.HasFrames) out.Frames = (out.DriverRequest == "warp") ? 6 : 12;
         if (!out.HasBudgetMs) out.BudgetMs = 10000.0;
     }
+    else
+    {
+        if (!out.HasWarmup) out.Warmup = (out.DriverRequest == "warp") ? 5 : 20;
+        if (!out.HasFrames) out.Frames = (out.DriverRequest == "warp") ? 30 : 120;
+        if (!out.HasBudgetMs) out.BudgetMs = 30000.0;
+    }
     if (!out.HasSyncTimeout)
     {
         out.SyncTimeoutMs = (out.DriverRequest == "warp") ? 5000.0 : 250.0;
+    }
+
+    if (out.Custom)
+    {
+        if (!out.HasResolutions)
+        {
+            out.Resolutions = {{2560U, 1440U}};
+        }
+        else if (!ParseResolutionList(out.ResolutionsArg, out.Resolutions))
+        {
+            PrintUsageWithError("--resolutions must contain 1 to 8 unique WxH entries with dimensions in [64, 8192].");
+            return 2;
+        }
+
+        const std::array<std::string, 4> canonicalCatalogs = {"proc50k", "proc100k", "proc500k", "bundled400k"};
+        std::array<bool, 4> catSeen{};
+        if (!out.HasCatalogs)
+        {
+            catSeen = {true, false, true, true};
+        }
+        else
+        {
+            std::vector<std::string> tokens;
+            if (!SplitCommaTokens(out.CatalogsArg, tokens))
+            {
+                PrintUsageWithError("--catalogs must be a non-empty comma-separated list of catalog keys.");
+                return 2;
+            }
+            for (const auto& tok : tokens)
+            {
+                int found = -1;
+                for (std::size_t c = 0; c < canonicalCatalogs.size(); ++c)
+                {
+                    if (canonicalCatalogs[c] == tok) found = static_cast<int>(c);
+                }
+                if (found < 0)
+                {
+                    PrintUsageWithError("Unknown catalog key in --catalogs (expected proc50k,proc100k,proc500k,bundled400k): " + tok);
+                    return 2;
+                }
+                if (catSeen[static_cast<std::size_t>(found)])
+                {
+                    PrintUsageWithError("Duplicate catalog key in --catalogs: " + tok);
+                    return 2;
+                }
+                catSeen[static_cast<std::size_t>(found)] = true;
+            }
+        }
+        for (std::size_t c = 0; c < canonicalCatalogs.size(); ++c)
+        {
+            if (catSeen[c]) out.CatalogKeys.push_back(canonicalCatalogs[c]);
+        }
+
+        std::array<bool, 2> bloomSeen{};
+        if (!out.HasBlooms)
+        {
+            bloomSeen = {true, true};
+        }
+        else
+        {
+            std::vector<std::string> tokens;
+            if (!SplitCommaTokens(out.BloomsArg, tokens))
+            {
+                PrintUsageWithError("--blooms must be a non-empty comma-separated list (classic,softhdr).");
+                return 2;
+            }
+            for (const auto& tok : tokens)
+            {
+                if (tok == "classic") { if (bloomSeen[0]) { PrintUsageWithError("Duplicate bloom mode in --blooms: classic"); return 2; } bloomSeen[0] = true; }
+                else if (tok == "softhdr") { if (bloomSeen[1]) { PrintUsageWithError("Duplicate bloom mode in --blooms: softhdr"); return 2; } bloomSeen[1] = true; }
+                else { PrintUsageWithError("Unknown bloom mode in --blooms (expected classic,softhdr): " + tok); return 2; }
+            }
+        }
+        if (bloomSeen[0]) out.Blooms.push_back(BloomMode::Classic);
+        if (bloomSeen[1]) out.Blooms.push_back(BloomMode::SoftHdr);
+
+        std::array<bool, 2> sizeSeen{};
+        if (!out.HasSizes)
+        {
+            sizeSeen = {true, true};
+        }
+        else
+        {
+            std::vector<std::string> tokens;
+            if (!SplitCommaTokens(out.SizesArg, tokens))
+            {
+                PrintUsageWithError("--sizes must be a non-empty comma-separated list (legacy,angular).");
+                return 2;
+            }
+            for (const auto& tok : tokens)
+            {
+                if (tok == "legacy") { if (sizeSeen[0]) { PrintUsageWithError("Duplicate size mode in --sizes: legacy"); return 2; } sizeSeen[0] = true; }
+                else if (tok == "angular") { if (sizeSeen[1]) { PrintUsageWithError("Duplicate size mode in --sizes: angular"); return 2; } sizeSeen[1] = true; }
+                else { PrintUsageWithError("Unknown size mode in --sizes (expected legacy,angular): " + tok); return 2; }
+            }
+        }
+        if (sizeSeen[0]) out.SizeModes.push_back(StarSizeMode::Legacy);
+        if (sizeSeen[1]) out.SizeModes.push_back(StarSizeMode::Angular);
     }
     return 0;
 }
@@ -908,7 +1144,7 @@ int main(int argc, char* argv[])
     {
         BenchmarkReport failedReport;
         FillEnvironment(failedReport.Environment, device.Get(), cli.DriverRequest);
-        failedReport.Mode = cli.Full ? "full" : "smoke";
+        failedReport.Mode = cli.Full ? "full" : (cli.Smoke ? "smoke" : "custom");
         failedReport.DriverRequest = cli.DriverRequest;
         failedReport.Complete = false;
         failedReport.ReferenceGrade = false;
@@ -925,18 +1161,30 @@ int main(int argc, char* argv[])
         return 1;
     };
 
-    std::vector<CatalogPoolEntry> pool;
-    pool.reserve(cli.Full ? 4u : 2u);
+    auto hasCatalogKey = [&](const std::string& key) -> bool
     {
-        CatalogPoolEntry p50;
-        Error buildError;
-        if (!BuildProceduralPoolEntry(systemClock, "proc50k", "Procedural 50k", 50000, p50, buildError))
+        for (const auto& selected : cli.CatalogKeys)
         {
-            return writeFailureBeforeScenarios(buildError);
+            if (selected == key) return true;
         }
-        pool.push_back(std::move(p50));
+        return false;
+    };
 
-        if (cli.Full)
+    std::vector<CatalogPoolEntry> pool;
+    pool.reserve(cli.Full ? 4u : (cli.Smoke ? 2u : cli.CatalogKeys.size()));
+    {
+        Error buildError;
+        if (!cli.Custom || hasCatalogKey("proc50k"))
+        {
+            CatalogPoolEntry p50;
+            if (!BuildProceduralPoolEntry(systemClock, "proc50k", "Procedural 50k", 50000, p50, buildError))
+            {
+                return writeFailureBeforeScenarios(buildError);
+            }
+            pool.push_back(std::move(p50));
+        }
+
+        if (cli.Full || (cli.Custom && hasCatalogKey("proc100k")))
         {
             CatalogPoolEntry p100;
             if (!BuildProceduralPoolEntry(systemClock, "proc100k", "Procedural 100k", 100000, p100, buildError))
@@ -944,7 +1192,10 @@ int main(int argc, char* argv[])
                 return writeFailureBeforeScenarios(buildError);
             }
             pool.push_back(std::move(p100));
+        }
 
+        if (cli.Full || (cli.Custom && hasCatalogKey("proc500k")))
+        {
             CatalogPoolEntry p500;
             if (!BuildProceduralPoolEntry(systemClock, "proc500k", "Procedural 500k", 500000, p500, buildError))
             {
@@ -953,28 +1204,37 @@ int main(int argc, char* argv[])
             pool.push_back(std::move(p500));
         }
 
-        CatalogPoolEntry bundled;
-        const std::filesystem::path bundledPath = ResolveBundled400kPath(fileSystem, cli.CatalogDir);
-        if (!BuildBundledPoolEntry(systemClock, fileSystem, bundledPath, bundled, buildError))
+        if (!cli.Custom || hasCatalogKey("bundled400k"))
         {
-            return writeFailureBeforeScenarios(buildError);
+            CatalogPoolEntry bundled;
+            const std::filesystem::path bundledPath = ResolveBundled400kPath(fileSystem, cli.CatalogDir);
+            if (!BuildBundledPoolEntry(systemClock, fileSystem, bundledPath, bundled, buildError))
+            {
+                return writeFailureBeforeScenarios(buildError);
+            }
+            if (bundled.Snapshot->Size() != 400000U)
+            {
+                Error countErr(ErrorCode::MalformedCatalog, "Bundled 400k benchmark catalog has unexpected star count "
+                              + std::to_string(bundled.Snapshot->Size()) + " (expected 400000)");
+                countErr.Path = bundledPath;
+                return writeFailureBeforeScenarios(countErr);
+            }
+            pool.push_back(std::move(bundled));
         }
-        if (bundled.Snapshot->Size() != 400000U)
-        {
-            Error countErr(ErrorCode::MalformedCatalog, "Bundled 400k benchmark catalog has unexpected star count "
-                          + std::to_string(bundled.Snapshot->Size()) + " (expected 400000)");
-            countErr.Path = bundledPath;
-            return writeFailureBeforeScenarios(countErr);
-        }
-        pool.push_back(std::move(bundled));
+    }
+
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> resolutions = {{1920U, 1080U}, {3840U, 2160U}};
+    std::vector<BloomMode> blooms = {BloomMode::Classic, BloomMode::SoftHdr};
+    std::vector<StarSizeMode> sizeModes = {StarSizeMode::Legacy, StarSizeMode::Angular};
+    if (cli.Custom)
+    {
+        resolutions = cli.Resolutions;
+        blooms = cli.Blooms;
+        sizeModes = cli.SizeModes;
     }
 
     std::vector<BenchmarkScenario> scenarios;
-    scenarios.reserve((cli.Full ? 4u : 2u) * pool.size() * 4u);
-    const std::array<std::pair<std::uint32_t, std::uint32_t>, 2> resolutions = {{
-        {1920U, 1080U}, {3840U, 2160U}}};
-    const std::array<BloomMode, 2> blooms = {BloomMode::Classic, BloomMode::SoftHdr};
-    const std::array<StarSizeMode, 2> sizeModes = {StarSizeMode::Legacy, StarSizeMode::Angular};
+    scenarios.reserve(resolutions.size() * pool.size() * blooms.size() * sizeModes.size());
     for (const auto& res : resolutions)
     {
         for (const CatalogPoolEntry& entry : pool)
@@ -992,7 +1252,7 @@ int main(int argc, char* argv[])
 
     BenchmarkRunMetadata metadata;
     FillEnvironment(metadata.Environment, device.Get(), cli.DriverRequest);
-    metadata.Mode = cli.Full ? "full" : "smoke";
+    metadata.Mode = cli.Full ? "full" : (cli.Smoke ? "smoke" : "custom");
     metadata.DriverRequest = cli.DriverRequest;
     metadata.SyncStrategy = kSyncStrategyName;
     metadata.EventRingSize = static_cast<int>(kEventRingSize);
@@ -1020,6 +1280,10 @@ int main(int argc, char* argv[])
     }
 
     BenchmarkReport report = std::move(runResult.Value());
+    if (cli.Custom)
+    {
+        report.ReferenceGrade = false;
+    }
     const Result<None> finalDrain = DrainAllEvents(&nativeCtx, nativeCtx.MaxEventWaitMs);
     if (finalDrain.HasError())
     {
@@ -1044,6 +1308,18 @@ int main(int argc, char* argv[])
         }
         std::cerr << ". Partial report marked complete=false written to " << outputDir.string() << '\n';
         return 1;
+    }
+
+    if (!cli.CaptureDir.empty())
+    {
+        const auto captureResult = CaptureBenchmarkPixels(
+            device.Get(), context.Get(), renderer.get(), fileSystem,
+            std::filesystem::path(cli.CaptureDir), cli.Overwrite, cli.SyncTimeoutMs, scenarios);
+        if (captureResult.HasError())
+        {
+            std::cerr << "Benchmark pixel capture failed: " << captureResult.Error().Message << '\n';
+            return 1;
+        }
     }
 
     std::cout << "TheStarsBenchmark complete: mode=" << report.Mode

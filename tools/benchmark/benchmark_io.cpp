@@ -643,7 +643,7 @@ std::string BuildReportMarkdown(const BenchmarkReport& report)
     out += std::string("- Reference grade: `") + BoolWord(report.ReferenceGrade) + "`\n";
     if (!report.ReferenceGrade)
     {
-        out += "\n> **Non-reference report**: not a complete Release full-matrix hardware run (Debug, smoke, or WARP). Do not cite as full reference hardware benchmark results.\n";
+        out += "\n> **Non-reference report**: not a complete Release full-matrix hardware run (Debug, smoke, WARP, or custom). Do not cite as full reference hardware benchmark results.\n";
     }
     out += "\n## Environment\n\n| Field | Value |\n|---|---|\n";
     const auto addRow = [&](const char* key, const std::string& val)

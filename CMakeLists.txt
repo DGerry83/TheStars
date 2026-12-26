@@ -117,6 +117,8 @@ if(WIN32)
     add_executable(TheStarsBenchmark
         tools/benchmark/main.cpp
         tools/benchmark/benchmark_io.cpp
+        tools/benchmark/benchmark_capture.cpp
+        tools/benchmark/benchmark_capture.h
     )
     target_compile_features(TheStarsBenchmark PRIVATE cxx_std_20)
     target_link_libraries(TheStarsBenchmark PRIVATE TheStarsCore TheStarsApplication TheStarsInfrastructure TheStarsD3D11)

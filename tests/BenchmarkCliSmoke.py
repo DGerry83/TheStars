@@ -5,10 +5,14 @@ import math
 import os
 import re
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
+
+PIXEL_TOOL = Path(__file__).resolve().parent.parent / "tools" / "benchmark_pixels.py"
 
 exe = Path(sys.argv[1]).resolve()
 REPORT_NAMES = sorted([
@@ -182,6 +186,286 @@ def check_report_dir(out_dir, expected_scenarios, expected_frames, expected_ref_
     return doc
 
 
+def run_pixel_tool(args, cwd):
+    return subprocess.run([sys.executable, "-B", str(PIXEL_TOOL), *[str(a) for a in args]],
+                          cwd=str(cwd), capture_output=True, text=True, timeout=120)
+
+
+def decode_png_filter0(path):
+    data = Path(path).read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", f"PNG signature bad: {path}"
+    pos = 8
+    idat = bytearray()
+    width = height = bit_depth = color_type = None
+    while pos < len(data):
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        tag = data[pos + 4:pos + 8]
+        payload = data[pos + 8:pos + 8 + length]
+        crc = struct.unpack(">I", data[pos + 8 + length:pos + 12 + length])[0]
+        assert (zlib.crc32(tag + payload) & 0xFFFFFFFF) == crc, f"PNG CRC mismatch on {tag}"
+        pos += 12 + length
+        if tag == b"IHDR":
+            width, height, bit_depth, color_type, comp, filt, inter = struct.unpack(">IIBBBBB", payload)
+            assert (bit_depth, color_type, comp, filt, inter) == (8, 6, 0, 0, 0), (bit_depth, color_type)
+        elif tag == b"IDAT":
+            idat.extend(payload)
+        elif tag == b"IEND":
+            break
+    assert width and height and pos == len(data)
+    raw_scan = zlib.decompress(bytes(idat))
+    stride = width * 4
+    assert len(raw_scan) == (stride + 1) * height
+    rgba = bytearray()
+    for y in range(height):
+        row = raw_scan[y * (stride + 1):(y + 1) * (stride + 1)]
+        assert row[0] == 0, f"unexpected filter byte {row[0]}"
+        rgba.extend(row[1:])
+    return width, height, bytes(rgba)
+
+
+def check_pixel_bundle(bundle_dir, expected_ids):
+    names = sorted(p.name for p in Path(bundle_dir).iterdir() if p.is_file())
+    expected_names = sorted(["pixel_manifest.json"] + [f"{sid}.{ext}" for sid in expected_ids for ext in ("png", "rgba.zlib")])
+    assert names == expected_names, f"bundle files mismatch: {names} vs {expected_names}"
+    doc = json.loads((Path(bundle_dir) / "pixel_manifest.json").read_text(encoding="utf-8"))
+    assert doc["format"] == "RGBA8_UNORM" and doc["scenarioCount"] == len(expected_ids)
+    by_id = {e["id"]: e for e in doc["scenarios"]}
+    assert set(by_id) == set(expected_ids)
+    raw_by_id = {}
+    for sid in expected_ids:
+        e = by_id[sid]
+        comp = (Path(bundle_dir) / e["rgbaZlibFileName"]).read_bytes()
+        assert hashlib.sha256(comp).hexdigest() == e["rgbaZlibSha256"]
+        raw = zlib.decompress(comp)
+        assert len(raw) == e["rawBytes"] == e["width"] * e["height"] * 4
+        assert sha_bytes(raw) == e["rawRgbaSha256"]
+        pw, ph, png_raw = decode_png_filter0(Path(bundle_dir) / e["pngFileName"])
+        assert (pw, ph) == (e["width"], e["height"]) and png_raw == raw, f"PNG lossless pixel mismatch for {sid}"
+        raw_by_id[sid] = raw
+    return raw_by_id
+
+
+def make_fake_report(s0_mean, gpu_mean, cpu_mean=0.02):
+    passes = []
+    for i in range(6):
+        active = i in (0, 5)
+        passes.append({"index": i, "name": f"Pass{i}", "expectedActive": active, "valid": active,
+                       "stats": {"mean": (0.1 * i) if active else None, "count": 4 if active else 0}})
+    return {
+        "complete": True, "mode": "custom", "referenceGrade": False, "driverRequest": "hardware",
+        "scenarios": [{
+            "id": "s0", "width": 100, "height": 50, "bloomMode": "Classic", "starSizeMode": "Legacy", "catalogKey": "proc50k",
+            "frameIntervalMs": {"mean": s0_mean}, "gpuTotalMs": {"mean": gpu_mean}, "cpuSubmitMs": {"mean": cpu_mean},
+            "fpsFromMeanFrameIntervalMs": 1000.0 / s0_mean, "passGpu": passes,
+        }],
+    }
+
+
+def check_custom_and_pixels(root, env, work):
+    appdata = root / "appdata"
+    bad_out = root / "custom_bad_out"
+    bad_cap = root / "custom_bad_cap"
+    custom_usage_cases = [
+        ["--custom", "--full", "--output-dir", str(bad_out)],
+        ["--custom", "--smoke", "--output-dir", str(bad_out)],
+        ["--custom", "--custom", "--output-dir", str(bad_out)],
+        ["--custom", "--output-dir", str(bad_out), "--resolutions", "64x64", "--resolutions", "128x128"],
+        ["--smoke", "--resolutions", "2560x1440", "--output-dir", str(bad_out)],
+        ["--full", "--catalogs", "proc50k", "--output-dir", str(bad_out)],
+        ["--smoke", "--blooms", "classic", "--output-dir", str(bad_out)],
+        ["--full", "--sizes", "legacy", "--output-dir", str(bad_out)],
+        ["--smoke", "--capture-dir", str(bad_cap), "--output-dir", str(bad_out)],
+        ["--custom", "--resolutions", "0x1440", "--output-dir", str(bad_out)],
+        ["--custom", "--resolutions", "2560", "--output-dir", str(bad_out)],
+        ["--custom", "--resolutions", "axb", "--output-dir", str(bad_out)],
+        ["--custom", "--resolutions", "2560x1440,2560x1440", "--output-dir", str(bad_out)],
+        ["--custom", "--resolutions", "8193x100", "--output-dir", str(bad_out)],
+        ["--custom", "--resolutions", "64x64,64x65,64x66,64x67,64x68,64x69,64x70,64x71,64x72", "--output-dir", str(bad_out)],
+        ["--custom", "--catalogs", "proc50k,unknown", "--output-dir", str(bad_out)],
+        ["--custom", "--catalogs", "proc50k,proc50k", "--output-dir", str(bad_out)],
+        ["--custom", "--catalogs", "proc50k,,proc500k", "--output-dir", str(bad_out)],
+        ["--custom", "--blooms", "Classic", "--output-dir", str(bad_out)],
+        ["--custom", "--blooms", "classic,classic", "--output-dir", str(bad_out)],
+        ["--custom", "--sizes", "Angular", "--output-dir", str(bad_out)],
+        ["--custom", "--sizes", "legacy,legacy", "--output-dir", str(bad_out)],
+        ["--custom", "--capture-dir", "", "--output-dir", str(bad_out)],
+        ["--custom", "--driver", "bogus", "--output-dir", str(bad_out)],
+        ["--custom", "--warmup", "-1", "--output-dir", str(bad_out)],
+        ["--custom", "--frames", "0", "--output-dir", str(bad_out)],
+        ["--custom", "--budget-ms", "0", "--output-dir", str(bad_out)],
+        ["--custom", "--sync-timeout-ms", "10", "--output-dir", str(bad_out)],
+        ["--custom", "--resolutions"],
+        ["--custom"],
+    ]
+    for args in custom_usage_cases:
+        r = run_cli(args, env, work)
+        assert r.returncode == 2 and "Usage:" in r.stderr and r.stdout == "", (
+            f"custom usage expected rc=2 for {args}, got {r.returncode} {r.stdout!r} {r.stderr!r}")
+    assert not bad_out.exists() and not bad_cap.exists(), "custom usage failure created output dirs"
+    assert list(work.iterdir()) == [] and list(appdata.iterdir()) == []
+
+    # Synthetic pixel pack/compare/noise unit tests (no GPU dependence).
+    syn_a = root / "syn_raw_a"
+    syn_a.mkdir()
+    entries_a = []
+    raw_map = {}
+    for sid, w, h in (("synthetic_4x3", 4, 3), ("synthetic_2x2", 2, 2)):
+        px = bytearray()
+        for p in range(w * h):
+            px.extend([(p * 7 + 3) % 251, (p * 11 + 5) % 249, (p * 13 + 1) % 247, 255])
+        b = bytes(px)
+        raw_map[sid] = b
+        (syn_a / f"{sid}.rgba").write_bytes(b)
+        entries_a.append({"id": sid, "width": w, "height": h, "rawBytes": len(b), "fileName": f"{sid}.rgba"})
+    (syn_a / "capture_index.json").write_text(json.dumps({
+        "schemaVersion": 1, "format": "RGBA8_UNORM", "scenarios": entries_a}), encoding="utf-8")
+
+    syn_b = root / "syn_raw_b"
+    syn_b.mkdir()
+    mod = bytearray(raw_map["synthetic_4x3"])
+    mod[0] = min(255, mod[0] + 25)
+    mod[4 + 1] = max(0, mod[4 + 1] - 17)
+    mod[8] = max(0, mod[8] - 9)
+    mod[15] = 250  # alpha byte change
+    syn_raw_b_data = {}
+    for e in entries_a:
+        sid = e["id"]
+        b = bytes(mod) if sid == "synthetic_4x3" else raw_map[sid]
+        syn_raw_b_data[sid] = b
+        (syn_b / e["fileName"]).write_bytes(b)
+    (syn_b / "capture_index.json").write_bytes((syn_a / "capture_index.json").read_bytes())
+
+    bnd_a = root / "syn_bundle_a"
+    bnd_b = root / "syn_bundle_b"
+    pr = run_pixel_tool(["pack", "--raw-dir", syn_a, "--out-dir", bnd_a], work)
+    assert pr.returncode == 0 and pr.stderr == "", f"syn pack failed: {pr.returncode} {pr.stderr!r}"
+    raw_check = check_pixel_bundle(bnd_a, [e["id"] for e in entries_a])
+    for sid, raw in raw_map.items():
+        assert raw_check[sid] == raw
+        assert not (syn_a / f"{sid}.rgba").exists(), "pack did not delete raw .rgba scratch"
+    refuse_pack = run_pixel_tool(["pack", "--raw-dir", syn_b, "--out-dir", bnd_a], work)
+    assert refuse_pack.returncode == 1, f"pack overwrite refusal failed: {refuse_pack.returncode}"
+
+    prb = run_pixel_tool(["pack", "--raw-dir", syn_b, "--out-dir", bnd_b], work)
+    assert prb.returncode == 0, f"syn pack b failed: {prb.stderr}"
+    check_pixel_bundle(bnd_b, [e["id"] for e in entries_a])
+
+    cmp_self = root / "cmp_self.json"
+    rc_self = run_pixel_tool(["compare", "--baseline", bnd_a, "--candidate", bnd_a, "--output", cmp_self], work)
+    assert rc_self.returncode == 0, f"compare self failed: {rc_self.stderr}"
+    self_doc = json.loads(cmp_self.read_text(encoding="utf-8"))
+    assert self_doc["allBitIdentical"] is True and self_doc["bitIdenticalCount"] == 2 and self_doc["worstRmsByte"] == 0
+
+    cmp_ab = root / "cmp_ab.json"
+    rc_ab = run_pixel_tool(["compare", "--baseline", bnd_a, "--candidate", bnd_b, "--output", cmp_ab], work)
+    assert rc_ab.returncode == 0, f"compare ab failed: {rc_ab.stderr}"
+    ab_doc = json.loads(cmp_ab.read_text(encoding="utf-8"))
+    assert ab_doc["allBitIdentical"] is False and ab_doc["bitIdenticalCount"] == 1
+    s0_metrics = next(x for x in ab_doc["scenarios"] if x["id"] == "synthetic_4x3")
+    s1_metrics = next(x for x in ab_doc["scenarios"] if x["id"] == "synthetic_2x2")
+    assert s1_metrics["bitIdentical"] is True and s1_metrics["rmsByte"] == 0.0
+    diffs = []
+    alpha_max = 0
+    for i in range(0, len(mod), 4):
+        for c in range(3):
+            diffs.append(abs(mod[i + c] - raw_map["synthetic_4x3"][i + c]))
+        alpha_max = max(alpha_max, abs(mod[i + 3] - raw_map["synthetic_4x3"][i + 3]))
+    exp_mean = sum(diffs) / len(diffs)
+    exp_rms = math.sqrt(sum(d * d for d in diffs) / len(diffs))
+    assert s0_metrics["maxAbsDiffByte"] == max(diffs)
+    assert abs(s0_metrics["meanAbsDiffByte"] - exp_mean) < 1e-12
+    assert abs(s0_metrics["rmsByte"] - exp_rms) < 1e-12
+    assert s0_metrics["alphaMaxAbsDiffByte"] == alpha_max
+
+    noise_paths = []
+    for idx, vals in enumerate(((0.20, 0.30, 0.10), (0.40, 0.60, 0.20), (0.01, 0.02, 0.03))):
+        p = root / f"fake_rep_{idx}.json"
+        p.write_text(json.dumps(make_fake_report(*vals)), encoding="utf-8")
+        noise_paths.append(p)
+    noise_out = root / "noise_out.json"
+    nr = run_pixel_tool(["noise", "--reports", *noise_paths, "--output", noise_out], work)
+    assert nr.returncode == 0, f"noise failed: {nr.stderr}"
+    ndoc = json.loads(noise_out.read_text(encoding="utf-8"))
+    assert ndoc["repeatCount"] == 3 and ndoc["scenarioCount"] == 1
+    metrics = ndoc["scenarios"][0]["metrics"]
+    assert "pass:Pass0.mean" in metrics and "pass:Pass1.mean" not in metrics
+    ft_vals = [0.20, 0.40, 0.01]
+    ft = metrics["frameIntervalMs.mean"]
+    assert abs(ft["mean"] - statistics.fmean(ft_vals)) < 1e-12
+    assert abs(ft["sampleStddevDdof1"] - statistics.stdev(ft_vals)) < 1e-12
+    assert abs(ft["spreadRel"] - (max(ft_vals) - min(ft_vals)) / statistics.fmean(ft_vals)) < 1e-12
+    assert ft["count"] == 3 and ft["min"] == 0.01 and ft["max"] == 0.4
+
+    # Live hardware custom 1440p + capture + pack verification.
+    hw_c_dir = root / "hw_custom_1440"
+    hw_c_raw = root / "hw_custom_1440_raw"
+    hw_c_bnd = root / "hw_custom_1440_bundle"
+    r1440 = run_cli(["--custom", "--driver", "hardware", "--resolutions", "2560x1440", "--catalogs", "proc50k",
+                     "--blooms", "softhdr", "--sizes", "legacy", "--warmup", "2", "--frames", "6",
+                     "--output-dir", str(hw_c_dir), "--capture-dir", str(hw_c_raw)], env, work, timeout=120)
+    assert r1440.returncode == 0 and r1440.stderr == "", f"hw custom 1440 failed: {r1440.returncode} {r1440.stderr!r}"
+    assert r1440.stdout.startswith("TheStarsBenchmark complete: mode=custom scenarios=1/1 referenceGrade=0 outputDir=")
+    doc1440 = json.loads((hw_c_dir / "benchmark_report.json").read_text(encoding="utf-8"))
+    assert doc1440["complete"] is True and doc1440["referenceGrade"] is False and doc1440["mode"] == "custom"
+    assert doc1440["expectedScenarioCount"] == 1 and doc1440["completedScenarioCount"] == 1
+    s = doc1440["scenarios"][0]
+    assert s["id"] == "2560x1440_proc50k_softhdr_legacy" and (s["width"], s["height"]) == (2560, 1440)
+    assert s["catalogStarCount"] == 50000 and s["bloomMode"] == "SoftHdr" and s["starSizeMode"] == "Legacy"
+    assert sorted(p.name for p in hw_c_dir.iterdir()) == REPORT_NAMES
+    raw1440 = (hw_c_raw / "2560x1440_proc50k_softhdr_legacy.rgba").read_bytes()
+    assert len(raw1440) == 2560 * 1440 * 4
+    raw1440_sha = sha_bytes(raw1440)
+    pk1440 = run_pixel_tool(["pack", "--raw-dir", hw_c_raw, "--out-dir", hw_c_bnd], work)
+    assert pk1440.returncode == 0, f"hw 1440 pack failed: {pk1440.stderr}"
+    hw_bnd_raw = check_pixel_bundle(hw_c_bnd, ["2560x1440_proc50k_softhdr_legacy"])
+    assert sha_bytes(hw_bnd_raw["2560x1440_proc50k_softhdr_legacy"]) == raw1440_sha
+
+    # Capture overwrite refusal: new output-dir (so reports write) but same existing capture-dir.
+    refuse_cap2 = run_cli(["--custom", "--driver", "hardware", "--resolutions", "128x72", "--catalogs", "proc50k",
+                           "--blooms", "classic", "--sizes", "legacy", "--warmup", "1", "--frames", "3",
+                           "--output-dir", str(root / "refuse_cap_rep2"), "--capture-dir", str(root / "refuse_cap_dir")], env, work, timeout=120)
+    assert refuse_cap2.returncode == 0
+    cap_rep3 = run_cli(["--custom", "--driver", "hardware", "--resolutions", "128x72", "--catalogs", "proc50k",
+                        "--blooms", "classic", "--sizes", "legacy", "--warmup", "1", "--frames", "3",
+                        "--output-dir", str(root / "refuse_cap_rep3"), "--capture-dir", str(root / "refuse_cap_dir")], env, work, timeout=120)
+    assert cap_rep3.returncode == 1 and "Capture output file already exists" in cap_rep3.stderr, (
+        f"expected capture-specific refusal, got {cap_rep3.returncode} {cap_rep3.stderr!r}")
+    rep3_report_doc = json.loads((root / "refuse_cap_rep3" / "benchmark_report.json").read_text(encoding="utf-8"))
+    assert rep3_report_doc["complete"] is True and rep3_report_doc["mode"] == "custom"
+
+    # Multi-resolution custom order check (1080p, 1440p, 4K).
+    mr_out = root / "hw_custom_multires"
+    mr = run_cli(["--custom", "--resolutions", "1920x1080,2560x1440,3840x2160", "--catalogs", "proc50k",
+                  "--blooms", "classic", "--sizes", "angular", "--warmup", "1", "--frames", "4",
+                  "--output-dir", str(mr_out)], env, work, timeout=120)
+    assert mr.returncode == 0 and mr.stderr == "", f"multires custom failed: {mr.stderr}"
+    mr_doc = json.loads((mr_out / "benchmark_report.json").read_text(encoding="utf-8"))
+    assert mr_doc["mode"] == "custom" and mr_doc["referenceGrade"] is False and mr_doc["complete"] is True
+    assert [(s["width"], s["height"]) for s in mr_doc["scenarios"]] == [(1920, 1080), (2560, 1440), (3840, 2160)]
+    assert all(s["id"].endswith("_proc50k_classic_angular") for s in mr_doc["scenarios"])
+
+    # Small WARP custom run with bundled400k and pixel capture.
+    warp_c_dir = root / "warp_custom"
+    warp_c_raw = root / "warp_custom_raw"
+    warp_c_bnd = root / "warp_custom_bundle"
+    wc = run_cli(["--custom", "--driver", "warp", "--resolutions", "320x180", "--catalogs", "bundled400k",
+                  "--blooms", "softhdr", "--sizes", "angular", "--warmup", "1", "--frames", "2",
+                  "--output-dir", str(warp_c_dir), "--capture-dir", str(warp_c_raw)], env, work, timeout=150)
+    assert wc.returncode == 0 and wc.stderr == "", f"warp custom failed: {wc.returncode} {wc.stderr!r}"
+    wc_doc = json.loads((warp_c_dir / "benchmark_report.json").read_text(encoding="utf-8"))
+    assert wc_doc["mode"] == "custom" and wc_doc["driverRequest"] == "warp" and wc_doc["referenceGrade"] is False
+    assert wc_doc["environment"]["isHardware"] is False and wc_doc["complete"] is True
+    assert wc_doc["scenarios"][0]["id"] == "320x180_bundled400k_softhdr_angular"
+    wpw = run_pixel_tool(["pack", "--raw-dir", warp_c_raw, "--out-dir", warp_c_bnd], work)
+    assert wpw.returncode == 0, f"warp pack failed: {wpw.stderr}"
+    check_pixel_bundle(warp_c_bnd, ["320x180_bundled400k_softhdr_angular"])
+
+    assert list(appdata.iterdir()) == [], "custom runs touched APPDATA"
+    assert list(work.iterdir()) == [], f"custom runs wrote files to CWD: {list(work.iterdir())}"
+    print(f"BenchmarkCliSmoke E0 checks passed: customUsageCases={len(custom_usage_cases)} hwCustom1440CapturePack=1 "
+          "captureOverwriteRefused=1 customMultiRes=3 warpCustomPixelBundle=1 syntheticPixelCompareAndNoise=1")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="thestars_c38_cli_") as tmp:
         root = Path(tmp)
@@ -278,6 +562,7 @@ def main():
         # Bundled catalog untouched check (default resolution did not write to input).
         assert list(appdata.iterdir()) == [], "APPDATA touched after all runs"
         print(f"BenchmarkCliSmoke passed: usageCases={len(invalid_cases)} smokeHwScenarios=16 overwriteRefused=1 warpLabeled=1 failurePaths=2 appdataClean=1")
+        check_custom_and_pixels(root, env, work)
 
 
 if __name__ == "__main__":

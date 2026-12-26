@@ -808,6 +808,9 @@ void TestReferenceGradeRules()
           "ReferenceGrade=true only on complete 32-scenario hardware non-Debug full run");
     Check(!runFull(MakeMetadata(true, false, "smoke")).ReferenceGrade,
           "ReferenceGrade=false for smoke mode even when hardware complete");
+    const auto customRun = runFull(MakeMetadata(true, false, "custom"));
+    Check(customRun.Complete && customRun.Mode == "custom" && !customRun.ReferenceGrade,
+          "ReferenceGrade=false and mode preserved for custom mode even on complete 32-scenario Release hardware run");
     Check(!runFull(MakeMetadata(true, true, "full")).ReferenceGrade,
           "ReferenceGrade=false for Debug build even on full hardware complete run");
     Check(!runFull(MakeMetadata(false, false, "full")).ReferenceGrade,
