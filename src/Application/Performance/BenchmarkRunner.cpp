@@ -296,7 +296,7 @@ Result<BenchmarkReport> BenchmarkRunner::Run(
                     ++res.MeasuredIterations;
                 }
 
-                if (snap.CountsValid)
+                if (snap.CountsValid && snap.VisibleCountValid)
                 {
                     res.CountsValid = true;
                     res.CatalogStarCount = snap.CatalogStarCount;

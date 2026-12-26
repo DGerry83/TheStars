@@ -70,6 +70,21 @@ public:
         const RenderSettings& settings,
         const RenderTarget& target);
 
+    // Visible-count refresh policy in milliseconds (default 0.0). 0.0 preserves every-change
+    // recomputation on camera/settings/target changes. Positive values rate-limit camera-only
+    // recomputations to at most one per interval using monotonic std::chrono::steady_clock with
+    // zero steady allocation; first/discrete changes (SetCatalog, ResizeTarget, RenderSettings
+    // change) always produce a fresh count on the next Render regardless of elapsed interval.
+    // Within the interval, camera-only changes reuse CachedVisibleCount with CountsValid=true and
+    // VisibleCountValid=false (VisibleStarCount holds the last computed value, not a fabricated one);
+    // if camera returns to the last counted camera, the cached count is exact and VisibleCountValid=true.
+    // intervalMs must be finite and >= 0.0, else fails InvalidInput field
+    // "minimumVisibleCountRefreshIntervalMs" with no policy or state change. Changing policy to a
+    // different value marks cached visible count dirty/stale until the next successful Render.
+    // RenderCubemapFace suppresses internal visible-count work and preserves count/timer state.
+    Result<None> SetMinimumVisibleCountRefreshInterval(double intervalMs);
+    double GetMinimumVisibleCountRefreshInterval() const noexcept;
+
     // Explicit cubemap export on the current catalog (requires prior SetCatalog to draw stars).
     // face is PositiveX, NegativeX, PositiveY, NegativeY, PositiveZ, NegativeZ; faceSize must be
     // one of 256, 512, 1024, 2048, 4096. Uses a fixed 90-degree FOV square camera per face
@@ -108,8 +123,9 @@ public:
     void SetGpuTimingEnabled(bool enabled) noexcept;
     bool IsGpuTimingEnabled() const noexcept;
     // Nonblocking reset of timing state and statistics: GetStatistics() immediately equals
-    // RenderStatistics{} (next Render increments FrameSequence from 0 and refreshes counts
-    // and target dimensions; next successful Render is first-frame invalid for frame time).
+    // RenderStatistics{} (next Render increments FrameSequence from 0, forces a fresh visible
+    // count regardless of refresh interval, refreshes counts and target dimensions with
+    // VisibleCountValid=true; next successful Render is first-frame invalid for frame time).
     void ResetStatistics() noexcept;
 
 private:

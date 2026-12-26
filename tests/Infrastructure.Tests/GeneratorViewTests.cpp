@@ -217,6 +217,7 @@ int main()
     stats.CatalogStarCount = 109400;
     stats.VisibleStarCount = 42000;
     stats.CountsValid = true;
+    stats.VisibleCountValid = true;
     stats.TargetWidth = 1600;
     stats.TargetHeight = 900;
 
@@ -285,6 +286,37 @@ int main()
                 }
             }
         }
+    }
+
+    {
+        ImGuiGeneratorView staleView(fontsResult.Value(), "C:/bundled/RealSky.bin");
+        staleView.SelectTab(GeneratorViewTab::Performance);
+        GeneratorViewState state;
+        state.ActiveCatalog = realCatalog;
+        state.ActiveDisplayName = realMeta.DisplayName;
+        state.ActiveStarCount = 109400;
+        RenderStatistics staleStats = stats;
+        staleStats.CountsValid = true;
+        staleStats.VisibleCountValid = false;
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            ImGui::NewFrame();
+            GeneratorViewActions actions;
+            staleView.Draw(state, staleStats, actions);
+            ImGui::Render();
+            Check(ImGui::GetDrawData() != nullptr && ImGui::GetDrawData()->TotalVtxCount > 0,
+                  "Performance tab draws with stale VisibleCountValid=false (visible row hidden)");
+            Check(actions.Flags == 0U, "stale stats draw emits no user actions");
+        }
+        RenderStatistics invalidStats = stats;
+        invalidStats.CountsValid = false;
+        invalidStats.VisibleCountValid = false;
+        ImGui::NewFrame();
+        GeneratorViewActions actions;
+        staleView.Draw(state, invalidStats, actions);
+        ImGui::Render();
+        Check(ImGui::GetDrawData() != nullptr && ImGui::GetDrawData()->TotalVtxCount > 0,
+              "Performance tab draws with CountsValid=false and VisibleCountValid=false");
     }
 
     {

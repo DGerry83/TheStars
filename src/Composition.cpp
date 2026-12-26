@@ -1041,6 +1041,15 @@ int Composition::RunGenerator(bool smokeMode) const
             return 1;
         }
         auto renderer = std::move(rendererResult).Value();
+        // Generator Performance tab policy: refresh camera-only visible star count at most every 250 ms.
+        constexpr double kGeneratorVisibleCountRefreshIntervalMs = 250.0;
+        if (const auto visiblePolicyResult =
+                renderer->SetMinimumVisibleCountRefreshInterval(kGeneratorVisibleCountRefreshIntervalMs);
+            !visiblePolicyResult.HasValue())
+        {
+            PrintError("renderer.SetMinimumVisibleCountRefreshInterval", visiblePolicyResult.Error());
+            return 1;
+        }
         RendererStatisticsSource statisticsSource(*renderer);
         D3D11CubemapRenderer cubemapAdapter(*renderer);
         ExportCoordinator exporter(cubemapAdapter, imageEncoder, recipeRepo);

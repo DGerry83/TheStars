@@ -1744,8 +1744,35 @@ void RunLifecycleAndAllocationTests(ID3D11Device* device, ID3D11DeviceContext* c
         TTrackAllocs = false;
         const std::size_t statsAllocs = TAllocCount;
 
-        CheckRow(renderAllocs == 0 && statsAllocs == 0 && sink > 0, (suffix + " zero steady allocations in Render/GetStatistics").c_str());
-        EndRow("renderGetStatsAllocations=" + std::to_string(renderAllocs) + " getStats1000Allocations=" + std::to_string(statsAllocs));
+        r->SetMinimumVisibleCountRefreshInterval(600000.0);
+        for (int w = 0; w < 10; ++w)
+        {
+            Camera moving = cam;
+            const float a = 0.01F * static_cast<float>(w);
+            moving.Forward = Vector3{std::sin(a), 0.0F, std::cos(a)};
+            moving.Right = Vector3{std::cos(a), 0.0F, -std::sin(a)};
+            r->Render(moving, settings, target);
+        }
+        TAllocCount = 0;
+        TTrackAllocs = true;
+        int staleSeen = 0;
+        for (int i = 0; i < 200; ++i)
+        {
+            Camera moving = cam;
+            const float a = 0.5F + 0.001F * static_cast<float>(i);
+            moving.Forward = Vector3{std::sin(a), 0.0F, std::cos(a)};
+            moving.Right = Vector3{std::cos(a), 0.0F, -std::sin(a)};
+            if (!r->Render(moving, settings, target).HasValue()) ++TAllocCount;
+            if (!r->GetStatistics().VisibleCountValid) ++staleSeen;
+        }
+        TTrackAllocs = false;
+        const std::size_t rateAllocs = TAllocCount;
+        r->SetMinimumVisibleCountRefreshInterval(0.0);
+
+        CheckRow(renderAllocs == 0 && statsAllocs == 0 && rateAllocs == 0 && staleSeen == 200 && sink > 0,
+                 (suffix + " zero steady allocations in Render/GetStatistics incl. rate-limited policy").c_str());
+        EndRow("renderGetStatsAllocations=" + std::to_string(renderAllocs) + " getStats1000Allocations=" + std::to_string(statsAllocs)
+               + " rateLimitedRenderAllocations=" + std::to_string(rateAllocs) + " staleFrames=" + std::to_string(staleSeen));
         r.reset();
     }
 

@@ -1628,6 +1628,263 @@ void TestRealCatalogsAt1080p(ID3D11Device* device, ID3D11DeviceContext* context)
 }
 }
 
+void TestVisibleCountRefreshPolicy(ID3D11Device* device, ID3D11DeviceContext* context)
+{
+    const float bg[4] = {0.1F, 0.05F, 0.02F, 0.25F};
+    auto rr = D3D11Renderer::Create(device, context);
+    Check(rr.HasValue(), "E6 policy renderer Create succeeds");
+    if (!rr.HasValue()) return;
+    auto& renderer = rr.Value();
+
+    RenderTargetFixture rtLocal;
+    Check(CreateRenderTargetFixture(device, 128, 128, rtLocal), "E6 policy 128x128 RT fixture created");
+    const RenderTarget targetLocal{rtLocal.Rtv.Get(), 128, 128};
+    const RenderSettings settings = BaseSettings();
+
+    const Camera camForward{};
+    Camera camSide{};
+    camSide.Right = Vector3{0.0F, 0.0F, -1.0F};
+    camSide.Up = Vector3{0.0F, 1.0F, 0.0F};
+    camSide.Forward = Vector3{1.0F, 0.0F, 0.0F};
+    Camera camBack{};
+    camBack.Right = Vector3{-1.0F, 0.0F, 0.0F};
+    camBack.Up = Vector3{0.0F, 1.0F, 0.0F};
+    camBack.Forward = Vector3{0.0F, 0.0F, -1.0F};
+
+    const StarRecord star1 = MakeStar(1, Vector3{0.0F, 0.0F, 1.0F}, 1.0F, Color3{1.0F, 1.0F, 1.0F});
+    const StarRecord star2 = MakeStar(2, Vector3{0.0F, 0.0F, 1.0F}, 1.0F, Color3{1.0F, 1.0F, 1.0F});
+    const Catalog catOne = MakeCatalog({star1});
+    const Catalog catTwo = MakeCatalog({star1, star2});
+    const std::string fieldName = "minimumVisibleCountRefreshIntervalMs";
+
+    Check(renderer->GetMinimumVisibleCountRefreshInterval() == 0.0, "E6 default refresh interval is 0 ms");
+    Check(renderer->GetStatistics() == RenderStatistics{} && !renderer->GetStatistics().VisibleCountValid,
+          "E6 initial VisibleCountValid false and default statistics");
+
+    const double badIntervals[] = {
+        -1.0, -0.0001,
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity()};
+    for (const double bad : badIntervals)
+    {
+        const auto r = renderer->SetMinimumVisibleCountRefreshInterval(bad);
+        Check(r.HasError() && r.Error().Code == ErrorCode::InvalidInput
+                  && r.Error().Field.has_value() && *r.Error().Field == fieldName,
+              "E6 invalid interval returns InvalidInput with field");
+        Check(renderer->GetMinimumVisibleCountRefreshInterval() == 0.0,
+              "E6 invalid interval leaves policy at 0 unchanged");
+    }
+
+    Check(renderer->ResizeTarget(128, 128).HasValue() && renderer->SetCatalog(catTwo).HasValue(),
+          "E6 resize and SetCatalog catTwo succeed");
+    Check(!renderer->GetStatistics().VisibleCountValid, "E6 SetCatalog marks VisibleCountValid false until Render");
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue(), "E6 default Render camForward");
+    {
+        const RenderStatistics st = renderer->GetStatistics();
+        Check(st.CountsValid && st.VisibleCountValid && st.VisibleStarCount == 2 && st.CatalogStarCount == 2,
+              "E6 default interval 0 gives fresh valid count 2");
+    }
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue(), "E6 default Render camSide");
+    Check(renderer->GetStatistics().VisibleStarCount == 0 && renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().CountsValid,
+          "E6 default interval 0 updates visible count every camera change");
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleStarCount == 2
+              && renderer->GetStatistics().VisibleCountValid,
+          "E6 default interval 0 camForward count back to 2");
+
+    Check(renderer->SetMinimumVisibleCountRefreshInterval(200.0).HasValue()
+              && renderer->GetMinimumVisibleCountRefreshInterval() == 200.0,
+          "E6 set 200 ms policy succeeds");
+    for (const double bad : badIntervals)
+    {
+        Check(renderer->SetMinimumVisibleCountRefreshInterval(bad).HasError()
+                  && renderer->GetMinimumVisibleCountRefreshInterval() == 200.0,
+              "E6 invalid interval leaves active 200 ms policy unchanged");
+    }
+
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 0,
+          "E6 policy activation forces fresh valid count on next Render");
+
+    Check(renderer->SetCatalog(catOne).HasValue(), "E6 discrete SetCatalog catOne");
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleStarCount == 1
+              && renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().CountsValid,
+          "E6 discrete catalog change within interval produces fresh valid count 1");
+
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue(), "E6 camera-only within interval");
+    {
+        const RenderStatistics st = renderer->GetStatistics();
+        Check(st.CountsValid && !st.VisibleCountValid && st.VisibleStarCount == 1 && st.CatalogStarCount == 1,
+              "E6 camera-only within interval reuses cached count with VisibleCountValid=false and CountsValid=true");
+    }
+    Check(renderer->Render(camBack, settings, targetLocal).HasValue()
+              && !renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 1,
+          "E6 repeated camera-only changes within interval stay stale");
+
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 1,
+          "E6 camera returning to last counted camera within interval is exact and valid");
+
+    RenderSettings settingsExposure = settings;
+    settingsExposure.Exposure = settings.Exposure + 1.0F;
+    Check(renderer->Render(camSide, settingsExposure, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 0,
+          "E6 discrete RenderSettings change within interval forces fresh count for current camera");
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleStarCount == 1
+              && renderer->GetStatistics().VisibleCountValid,
+          "E6 settings restore renders fresh count");
+
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue()
+              && !renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 1,
+          "E6 camera-only stale state before target change");
+    Check(renderer->ResizeTarget(128, 128).HasValue(), "E6 discrete ResizeTarget same size marks dirty");
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 0,
+          "E6 discrete target change within interval produces fresh valid count 0");
+
+    Check(renderer->SetMinimumVisibleCountRefreshInterval(25.0).HasValue(), "E6 set 25 ms interval");
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 1,
+          "E6 25 ms first render fresh count 1");
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 0,
+          "E6 camera change after interval recomputes fresh count 0");
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 1,
+          "E6 next camera change after interval recomputes fresh count 1");
+
+    Check(renderer->SetMinimumVisibleCountRefreshInterval(200.0).HasValue(), "E6 set 200 ms for reset test");
+    Check(renderer->SetCatalog(catTwo).HasValue(), "E6 reset test set catTwo");
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleStarCount == 2,
+          "E6 reset test baseline count 2");
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue()
+              && !renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 2,
+          "E6 reset test stale count 2 before ResetStatistics");
+    renderer->ResetStatistics();
+    Check(renderer->GetStatistics() == RenderStatistics{} && !renderer->GetStatistics().VisibleCountValid,
+          "E6 ResetStatistics clears statistics including VisibleCountValid");
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue(), "E6 post-reset Render");
+    {
+        const RenderStatistics st = renderer->GetStatistics();
+        Check(st.FrameSequence == 1 && st.CountsValid && st.VisibleCountValid && st.VisibleStarCount == 0,
+              "E6 Render immediately after ResetStatistics forces fresh count 0 despite interval");
+    }
+
+    Check(renderer->SetCatalog(catOne).HasValue(), "E6 policy-reset test SetCatalog catOne");
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleStarCount == 1,
+          "E6 policy-reset baseline count 1");
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue()
+              && !renderer->GetStatistics().VisibleCountValid,
+          "E6 policy-reset stale before setting interval back to 0");
+    Check(renderer->SetMinimumVisibleCountRefreshInterval(0.0).HasValue()
+              && renderer->GetMinimumVisibleCountRefreshInterval() == 0.0,
+          "E6 reset interval back to 0 succeeds");
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == 0,
+          "E6 setting interval back to 0 refreshes stale count on next Render without further camera change");
+
+    Check(renderer->SetMinimumVisibleCountRefreshInterval(600000.0).HasValue(), "E6 large interval set");
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue(), "E6 alloc warmup first render");
+    for (int w = 0; w < 30; ++w)
+    {
+        Camera moving{};
+        const float a = 0.001F * static_cast<float>(w);
+        moving.Forward = Vector3{std::sin(a), 0.0F, std::cos(a)};
+        moving.Right = Vector3{std::cos(a), 0.0F, -std::sin(a)};
+        moving.Up = Vector3{0.0F, 1.0F, 0.0F};
+        (void)renderer->Render(moving, settings, targetLocal);
+    }
+    std::size_t allocCount = 0;
+    int staleFrames = 0;
+    TAllocationCount = 0;
+    TCountAllocations = true;
+    for (int i = 0; i < 200; ++i)
+    {
+        Camera moving{};
+        const float a = 0.05F + 0.0005F * static_cast<float>(i);
+        moving.Forward = Vector3{std::sin(a), 0.0F, std::cos(a)};
+        moving.Right = Vector3{std::cos(a), 0.0F, -std::sin(a)};
+        moving.Up = Vector3{0.0F, 1.0F, 0.0F};
+        const bool ok = renderer->Render(moving, settings, targetLocal).HasValue();
+        const RenderStatistics st = renderer->GetStatistics();
+        if (!ok || !st.CountsValid || st.VisibleCountValid) ++allocCount;
+        else ++staleFrames;
+    }
+    allocCount += TAllocationCount;
+    TCountAllocations = false;
+    Check(allocCount == 0 && staleFrames == 200,
+          "E6 zero heap allocations and stale reuse across 200 moving-camera Render/GetStatistics calls");
+
+    Check(renderer->SetMinimumVisibleCountRefreshInterval(0.0).HasValue(), "E6 export check default interval 0");
+    Check(renderer->SetCatalog(catTwo).HasValue() && renderer->Render(camForward, settings, targetLocal).HasValue(),
+          "E6 export baseline render");
+    const RenderStatistics statsBeforeExp0 = renderer->GetStatistics();
+    const auto faceDefault = renderer->RenderCubemapFace(CubemapFace::PositiveX, 256, settings);
+    Check(faceDefault.HasValue(), "E6 cubemap face render succeeds under default interval");
+    Check(renderer->GetStatistics() == statsBeforeExp0,
+          "E6 RenderCubemapFace leaves GetStatistics bit-identical under default policy");
+
+    Check(renderer->SetMinimumVisibleCountRefreshInterval(2000.0).HasValue(), "E6 set 2000 ms policy for export suppression test");
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue()
+              && renderer->GetStatistics().VisibleCountValid,
+          "E6 2000 ms policy fresh camForward count");
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue()
+              && !renderer->GetStatistics().VisibleCountValid,
+          "E6 2000 ms policy camera-only render stale before export");
+    const RenderStatistics statsBeforeExpStale = renderer->GetStatistics();
+    const auto faceRateLimited = renderer->RenderCubemapFace(CubemapFace::PositiveX, 256, settings);
+    Check(faceRateLimited.HasValue(), "E6 cubemap face render succeeds under 2000 ms policy");
+    Check(renderer->GetStatistics() == statsBeforeExpStale,
+          "E6 RenderCubemapFace preserves stale GetStatistics and interval timer state exactly");
+    Check(faceDefault.HasValue() && faceRateLimited.HasValue()
+              && faceDefault.Value().Width == faceRateLimited.Value().Width
+              && faceDefault.Value().Pixels == faceRateLimited.Value().Pixels,
+          "E6 cubemap face output pixels bit-identical between default 0 and rate-limited policies");
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue()
+              && !renderer->GetStatistics().VisibleCountValid
+              && renderer->GetStatistics().VisibleStarCount == statsBeforeExpStale.VisibleStarCount,
+          "E6 post-export camera render remains stale within original interval (export did not refresh count/timer)");
+
+    ClearTarget(context, rtLocal, bg);
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue(), "E6 render under stale rate-limit for pixels");
+    std::vector<float> rateLimitedPixels;
+    Check(ReadTargetPixels(context, rtLocal, rateLimitedPixels), "E6 readback rate-limited pixels");
+    Check(renderer->SetMinimumVisibleCountRefreshInterval(0.0).HasValue(), "E6 restore 0 interval for pixel check");
+    ClearTarget(context, rtLocal, bg);
+    Check(renderer->Render(camSide, settings, targetLocal).HasValue(), "E6 render under default policy for pixels");
+    std::vector<float> defaultPixels;
+    Check(ReadTargetPixels(context, rtLocal, defaultPixels), "E6 readback default pixels");
+    Check(rateLimitedPixels == defaultPixels && !rateLimitedPixels.empty(),
+          "E6 rendered viewport pixels bit-identical between stale rate-limit and default policy");
+
+    StateSnapshot beforeState;
+    beforeState.Capture(context);
+    Check(renderer->Render(camForward, settings, targetLocal).HasValue(), "E6 state check Render");
+    StateSnapshot afterState;
+    afterState.Capture(context);
+    Check(StatesMatch(beforeState, afterState), "E6 D3D11 caller state restored identically");
+}
+
 static_assert(!std::is_copy_constructible_v<D3D11RenderStateScope>);
 static_assert(!std::is_move_constructible_v<D3D11RenderStateScope>);
 
@@ -2447,6 +2704,7 @@ int main()
     TestClassicPresentationAndBloom(device.Get(), context.Get());
     TestSoftHdrPipeline(device.Get(), context.Get());
     TestRealCatalogsAt1080p(device.Get(), context.Get());
+    TestVisibleCountRefreshPolicy(device.Get(), context.Get());
 
     std::cout << "D3D11RendererTests: checks=" << Checks << " failures=" << Failures << '\n';
     if (Failures != 0)

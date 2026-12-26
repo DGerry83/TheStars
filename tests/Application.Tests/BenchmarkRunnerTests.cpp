@@ -153,6 +153,7 @@ public:
             s.PassGpuTimeMs[p] = (gpuValid && active) ? (totalMs * 0.5 + static_cast<double>(p) * passStep) : 0.0;
         }
         s.CountsValid = true;
+        s.VisibleCountValid = true;
         s.CatalogStarCount = 64;
         s.VisibleStarCount = 32;
         s.TargetWidth = 1920;
@@ -419,6 +420,31 @@ void TestExactClockMathAndSummary()
     Check(r.CountsValid && r.CatalogStarCount == 64 && r.VisibleStarCount == 32
               && r.TargetWidth == 1920 && r.TargetHeight == 1080,
           "scenario counts and target dimensions reported from valid stats snapshot");
+
+    {
+        ScriptedClock clockStale;
+        clockStale.ScriptMs = {100.0, 102.0, 105.0, 110.0, 111.0, 114.5, 124.0, 125.0, 126.0, 130.0};
+        ScriptedStatsSource statsStale;
+        for (int i = 0; i < 4; ++i)
+        {
+            RenderStatistics s = StatsFactory::MakeGpuStats(20 + i, 20 + i, true, 5.0);
+            s.CountsValid = true;
+            s.VisibleCountValid = false;
+            s.VisibleStarCount = 999;
+            statsStale.Queue.push_back(s);
+        }
+        FakeRunContext ctxStale;
+        BenchmarkRunner runnerStale(clockStale, statsStale);
+        const auto runStale = runnerStale.Run(
+            {MakeScenario(2, 3)}, BenchmarkRunOptions{}, MakeCallbacks(ctxStale), MakeMetadata());
+        Check(runStale.HasValue(), "stale-visible-count benchmark scenario completes");
+        if (runStale.HasValue())
+        {
+            const auto& rs = runStale.Value().Scenarios[0];
+            Check(!rs.CountsValid && rs.VisibleStarCount == 0,
+                  "BenchmarkRunner ignores VisibleCountValid=false snapshots and does not report reused count");
+        }
+    }
 
     // Even-count median vs mean distinct: values [1,2,4,97] -> median 3, mean 26.
     ScriptedClock clock2;

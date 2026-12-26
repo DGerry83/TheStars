@@ -36,6 +36,10 @@ struct RenderStatistics
     std::uint64_t CatalogStarCount = 0;
     std::uint64_t VisibleStarCount = 0;
     bool CountsValid = false;
+    // True when VisibleStarCount was computed for the current camera/settings/target on this frame
+    // (or cached count still matches them). False when an interval policy reuses an older count for a
+    // changed camera, before first count, or after ResetStatistics(). CountsValid/CatalogStarCount unaffected.
+    bool VisibleCountValid = false;
     std::uint32_t TargetWidth = 0;
     std::uint32_t TargetHeight = 0;
     double FramesPerSecond = 0.0;

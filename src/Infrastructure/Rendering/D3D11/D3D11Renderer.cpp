@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <new>
@@ -386,6 +387,10 @@ struct D3D11Renderer::Impl
     RenderSettings LastCountSettings{};
     std::uint32_t LastCountWidth = 0;
     std::uint32_t LastCountHeight = 0;
+    double VisibleCountMinIntervalMs = 0.0;
+    std::chrono::steady_clock::time_point LastVisibleCountRefresh{};
+    bool HasVisibleCountRefresh = false;
+    bool SuppressVisibleCount = false;
 
     long SimulatedRenderFailureHr = 0;
     D3D11FaultContext* FaultContext = nullptr;
@@ -787,6 +792,7 @@ Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
         Impl_->CatalogCount = static_cast<std::uint32_t>(count);
         Impl_->Statistics.CatalogStarCount = static_cast<std::uint64_t>(count);
         Impl_->VisibleCountDirty = true;
+        Impl_->Statistics.VisibleCountValid = false;
         return Result<None>::Success();
     }
     catch (const std::bad_alloc&)
@@ -834,6 +840,7 @@ Result<None> D3D11Renderer::ResizeTarget(std::uint32_t width, std::uint32_t heig
             Impl_->TargetHeight = height;
             Impl_->HasTargetGeometry = true;
             Impl_->VisibleCountDirty = true;
+            Impl_->Statistics.VisibleCountValid = false;
             return Result<None>::Success();
         }
 
@@ -872,6 +879,7 @@ Result<None> D3D11Renderer::ResizeTarget(std::uint32_t width, std::uint32_t heig
         Impl_->TargetHeight = height;
         Impl_->HasTargetGeometry = true;
         Impl_->VisibleCountDirty = true;
+        Impl_->Statistics.VisibleCountValid = false;
         return Result<None>::Success();
     }
     catch (const std::bad_alloc&)
@@ -1208,27 +1216,67 @@ Result<None> D3D11Renderer::Render(
             removedHr, "device", "D3D11 device removed during star render passes", true)));
     }
 
-    if (Impl_->VisibleCountDirty
-        || !(Impl_->LastCountCamera == camera)
-        || !(Impl_->LastCountSettings == settings)
-        || Impl_->LastCountWidth != target.Width
-        || Impl_->LastCountHeight != target.Height)
+    if (!Impl_->SuppressVisibleCount)
     {
-        std::uint64_t visible = 0;
-        for (const StarRecord& star : Impl_->StoredCatalog.Stars())
+        auto computeVisibleCount = [&]()
         {
-            const Vector3 rotated = RotateDirection(star.Direction, Impl_->CatalogRotation);
-            if (ProjectStar(rotated, camera, settings, target.Width, target.Height).IsVisible)
+            std::uint64_t visible = 0;
+            for (const StarRecord& star : Impl_->StoredCatalog.Stars())
             {
-                ++visible;
+                const Vector3 rotated = RotateDirection(star.Direction, Impl_->CatalogRotation);
+                if (ProjectStar(rotated, camera, settings, target.Width, target.Height).IsVisible)
+                {
+                    ++visible;
+                }
             }
+            Impl_->CachedVisibleCount = visible;
+            Impl_->LastCountCamera = camera;
+            Impl_->LastCountSettings = settings;
+            Impl_->LastCountWidth = target.Width;
+            Impl_->LastCountHeight = target.Height;
+            Impl_->VisibleCountDirty = false;
+        };
+
+        const bool nonCameraChange = Impl_->VisibleCountDirty
+            || !(Impl_->LastCountSettings == settings)
+            || Impl_->LastCountWidth != target.Width
+            || Impl_->LastCountHeight != target.Height;
+        const bool cameraChanged = !(Impl_->LastCountCamera == camera);
+
+        if (Impl_->VisibleCountMinIntervalMs <= 0.0)
+        {
+            if (nonCameraChange || cameraChanged)
+            {
+                computeVisibleCount();
+            }
+            Impl_->Statistics.VisibleCountValid = true;
         }
-        Impl_->CachedVisibleCount = visible;
-        Impl_->LastCountCamera = camera;
-        Impl_->LastCountSettings = settings;
-        Impl_->LastCountWidth = target.Width;
-        Impl_->LastCountHeight = target.Height;
-        Impl_->VisibleCountDirty = false;
+        else
+        {
+            const auto now = std::chrono::steady_clock::now();
+            bool validNow = true;
+            if (nonCameraChange || !Impl_->HasVisibleCountRefresh)
+            {
+                computeVisibleCount();
+                Impl_->LastVisibleCountRefresh = now;
+                Impl_->HasVisibleCountRefresh = true;
+            }
+            else if (cameraChanged)
+            {
+                const double elapsedMs =
+                    std::chrono::duration<double, std::milli>(now - Impl_->LastVisibleCountRefresh).count();
+                if (elapsedMs >= Impl_->VisibleCountMinIntervalMs)
+                {
+                    computeVisibleCount();
+                    Impl_->LastVisibleCountRefresh = now;
+                }
+                else
+                {
+                    validNow = false;
+                }
+            }
+            Impl_->Statistics.VisibleCountValid = validNow;
+        }
     }
 
     Impl_->Statistics.FrameSequence += 1;
@@ -1316,6 +1364,8 @@ Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
         const RenderSettings savedLastSettings = Impl_->LastCountSettings;
         const std::uint32_t savedLastW = Impl_->LastCountWidth;
         const std::uint32_t savedLastH = Impl_->LastCountHeight;
+        const std::chrono::steady_clock::time_point savedLastVisibleRefresh = Impl_->LastVisibleCountRefresh;
+        const bool savedHasVisibleRefresh = Impl_->HasVisibleCountRefresh;
         const RenderStatistics savedStatistics = Impl_->Statistics;
 
         ScopeExitGuard restoreViewport([&]()
@@ -1334,6 +1384,8 @@ Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
             Impl_->LastCountSettings = savedLastSettings;
             Impl_->LastCountWidth = savedLastW;
             Impl_->LastCountHeight = savedLastH;
+            Impl_->LastVisibleCountRefresh = savedLastVisibleRefresh;
+            Impl_->HasVisibleCountRefresh = savedHasVisibleRefresh;
             Impl_->Statistics = savedStatistics;
         });
         const bool wasTimingSuppressed = Impl_->SuppressTiming;
@@ -1341,6 +1393,12 @@ Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
         ScopeExitGuard timingSuppressGuard([&]()
         {
             Impl_->SuppressTiming = wasTimingSuppressed;
+        });
+        const bool wasVisibleCountSuppressed = Impl_->SuppressVisibleCount;
+        Impl_->SuppressVisibleCount = true;
+        ScopeExitGuard visibleCountSuppressGuard([&]()
+        {
+            Impl_->SuppressVisibleCount = wasVisibleCountSuppressed;
         });
 
         const auto resizeResult = ResizeTarget(faceSize, faceSize);
@@ -1464,6 +1522,28 @@ Result<ImagePixels> D3D11Renderer::RenderCubemapFace(
     }
 }
 
+Result<None> D3D11Renderer::SetMinimumVisibleCountRefreshInterval(double intervalMs)
+{
+    if (!std::isfinite(intervalMs) || intervalMs < 0.0)
+    {
+        return Result<None>::Failure(MakeInvalidInputError(
+            "minimumVisibleCountRefreshIntervalMs",
+            "Visible-count minimum refresh interval must be finite and nonnegative milliseconds"));
+    }
+    if (Impl_->VisibleCountMinIntervalMs != intervalMs)
+    {
+        Impl_->VisibleCountMinIntervalMs = intervalMs;
+        Impl_->VisibleCountDirty = true;
+        Impl_->Statistics.VisibleCountValid = false;
+    }
+    return Result<None>::Success();
+}
+
+double D3D11Renderer::GetMinimumVisibleCountRefreshInterval() const noexcept
+{
+    return Impl_->VisibleCountMinIntervalMs;
+}
+
 RenderStatistics D3D11Renderer::GetStatistics() const noexcept
 {
     return Impl_->Statistics;
@@ -1484,5 +1564,7 @@ void D3D11Renderer::ResetStatistics() noexcept
 {
     Impl_->GpuTimer.Reset();
     Impl_->Statistics = RenderStatistics{};
+    Impl_->VisibleCountDirty = true;
+    Impl_->HasVisibleCountRefresh = false;
 }
 }

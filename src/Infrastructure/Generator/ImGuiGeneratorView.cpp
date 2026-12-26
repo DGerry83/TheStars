@@ -1340,9 +1340,11 @@ void ImGuiGeneratorView::DrawPerformanceTab(
         stats.CountsValid ? stats.CatalogStarCount : static_cast<std::uint64_t>(state.ActiveStarCount)));
     LabelValueRow("performance.catalogStars", buffer, labelW);
 
-    std::snprintf(buffer, sizeof(buffer), "%llu", static_cast<unsigned long long>(
-        stats.CountsValid ? stats.VisibleStarCount : 0ULL));
-    LabelValueRow("performance.visibleStars", buffer, labelW);
+    if (stats.CountsValid && stats.VisibleCountValid)
+    {
+        std::snprintf(buffer, sizeof(buffer), "%llu", static_cast<unsigned long long>(stats.VisibleStarCount));
+        LabelValueRow("performance.visibleStars", buffer, labelW);
+    }
 
     std::snprintf(buffer, sizeof(buffer), "%u x %u", stats.TargetWidth, stats.TargetHeight);
     LabelValueRow("performance.resolution", buffer, labelW);
