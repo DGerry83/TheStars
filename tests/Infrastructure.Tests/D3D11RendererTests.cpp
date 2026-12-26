@@ -2788,6 +2788,34 @@ int main()
               "Render after ResetStatistics refreshes FrameSequence=1 and first-frame invalid time");
     }
 
+    // S1 star triangle strip: caller TRIANGLESTRIP state restored and diagonal quad matches CPU projection.
+    {
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        StateSnapshot stripBefore;
+        stripBefore.Capture(context.Get());
+        RenderSettings stripSettings = BaseSettings();
+        stripSettings.LegacyPixelSigma = 2.0F;
+        Check(renderer->Render(defaultCam, stripSettings, target).HasValue(), "S1 Render succeeds with caller TRIANGLESTRIP topology");
+        StateSnapshot stripAfter;
+        stripAfter.Capture(context.Get());
+        Check(StatesMatch(stripBefore, stripAfter), "S1 Render restores caller TRIANGLESTRIP topology and state");
+        D3D11_PRIMITIVE_TOPOLOGY topoNow = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+        context->IAGetPrimitiveTopology(&topoNow);
+        Check(topoNow == D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, "S1 explicit caller topology after Render is TRIANGLESTRIP");
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+        const Vector3 diagDir = NormalizedVec(0.3F, -0.2F, 0.93F);
+        const Catalog diagCat = MakeCatalog({MakeStar(991, diagDir, 0.0F, Color3{1.0F, 1.0F, 1.0F})});
+        Check(renderer->SetCatalog(diagCat).HasValue(), "S1 diagonal star catalog upload");
+        ClearTarget(context.Get(), rt, bg);
+        Check(renderer->Render(defaultCam, stripSettings, target).HasValue(), "S1 diagonal star strip render");
+        ReadTargetPixels(context.Get(), rt, pixels);
+        const Moments mDiag = ComputeMoments(pixels, 128, 128, bg, true);
+        const auto expDiag = ProjectStar(diagDir, defaultCam, stripSettings, 128, 128);
+        CheckNear(mDiag.MeanX, expDiag.CenterXPixels, 0.08, "S1 diagonal strip star centroid X matches ProjectStar");
+        CheckNear(mDiag.MeanY, expDiag.CenterYPixels, 0.08, "S1 diagonal strip star centroid Y matches ProjectStar");
+    }
+
     RunBenchmarkIntegrationChecks(device.Get(), context.Get());
     TestClassicPresentationAndBloom(device.Get(), context.Get());
     TestSoftHdrPipeline(device.Get(), context.Get());

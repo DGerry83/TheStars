@@ -1040,7 +1040,7 @@ Result<None> D3D11Renderer::Render(
     Impl_->Context->OMSetDepthStencilState(Impl_->DepthStencil.Get(), 0);
     Impl_->Context->RSSetState(Impl_->Rasterizer.Get());
     Impl_->Context->IASetInputLayout(nullptr);
-    Impl_->Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    Impl_->Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     Impl_->Context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
     Impl_->Context->VSSetShader(Impl_->StarSplatVS.Get(), nullptr, 0);
     Impl_->Context->PSSetShader(Impl_->StarSplatPS.Get(), nullptr, 0);
@@ -1048,7 +1048,7 @@ Result<None> D3D11Renderer::Render(
     Impl_->Context->VSSetConstantBuffers(0, 1, &starCb);
     ID3D11ShaderResourceView* catalogSrv = Impl_->CatalogSrv.Get();
     Impl_->Context->VSSetShaderResources(0, 1, &catalogSrv);
-    Impl_->Context->DrawInstanced(6, Impl_->CatalogCount, 0, 0);
+    Impl_->Context->DrawInstanced(4, Impl_->CatalogCount, 0, 0);
     if (!Impl_->SuppressTiming)
     {
         Impl_->GpuTimer.EndPass(RenderPass::StarSplat);

@@ -53,7 +53,7 @@ StarSplatVarying CulledVertexOutput()
 
 StarSplatVarying main(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 {
-    if (instanceID >= CatalogCount || vertexID >= 6u)
+    if (instanceID >= CatalogCount || vertexID >= 4u)
     {
         return CulledVertexOutput();
     }
@@ -114,9 +114,9 @@ StarSplatVarying main(uint vertexID : SV_VertexID, uint instanceID : SV_Instance
         return CulledVertexOutput();
     }
 
-    // Corner table by vertexID 0..5: (0,0),(1,0),(0,1),(0,1),(1,0),(1,1) in UV, mapped to [-1,1]^2.
-    const float u = (vertexID == 1u || vertexID == 4u || vertexID == 5u) ? 1.0f : 0.0f;
-    const float v = (vertexID == 2u || vertexID == 3u || vertexID == 5u) ? 1.0f : 0.0f;
+    // Corner table by vertexID 0..3 (strip): (0,0),(1,0),(0,1),(1,1) in UV, mapped to [-1,1]^2.
+    const float u = (vertexID == 1u || vertexID == 3u) ? 1.0f : 0.0f;
+    const float v = (vertexID == 2u || vertexID == 3u) ? 1.0f : 0.0f;
     const float2 signedCorner = float2(u, v) * 2.0f - 1.0f;
     const float2 posPx = centerPx + signedCorner * halfExtentPx;
 
