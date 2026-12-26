@@ -46,7 +46,7 @@ TheStarsGenerator --version    # prints exact "TheStars Generator 0.1.0" and exi
 TheStarsGenerator --smoke      # runs fixed real-sky verification frames and exits 0
 ```
 
-- Interactive startup restores `settings.json`/`session.json` (schema version `1`) from `%APPDATA%/TheStars/` and falls back to bundled `RealSky.bin` (`109,400` stars, rotation `(290, 0, 23.33)`); clean exit atomically saves both. `--smoke` uses an isolated app-data root unless `THESTARS_SMOKE_APPDATA_DIR` is set.
+- Interactive startup restores `settings.json`/`session.json` (schema version `1`) from `%APPDATA%/TheStars/` and falls back to bundled `RealSky.bin` (`109,400` stars, rotation `(0, 0, 0)`); clean exit atomically saves both. `--smoke` uses an isolated app-data root unless `THESTARS_SMOKE_APPDATA_DIR` is set.
 - Fresh sessions default to Legacy `0.5 px` PSF sigma and `60°` vertical FOV (`1–100°` zoom); controls, save/unlock, export defaults, and `--smoke` environment variables are documented in the [Generator guide](docs/GENERATOR.md). Full flag/exit-code reference for `TheStarsBenchmark` is in [Performance and benchmarks](docs/PERFORMANCE.md).
 
 ## Documentation Index

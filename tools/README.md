@@ -11,7 +11,7 @@ Standard-library Python 3.11+ tools for converting HYG v42 CSV into checked `STR
 - `tools/convert_hyg.py` — converts one explicit HYG CSV (plain `.csv` or gzip `.csv.gz`) input to one `STRC` v6 real-sky catalog (`ReadOnly` flag set, `IsProcedural` flag clear, `HasCustomName` set when a non-empty display name is supplied, generation seed `42`, zero legacy generation params, rotation `(0, 0, 0)` and empty date unless set through the Python API).
 - `tools/validate_catalog.py` — validates one explicit `STRC` v4/v5/v6 file (binary header/record checks plus origin-qualified source-ID uniqueness). Prints `Validation passed: {path} ({count} stars).` on success (exit `0`) and `Validation failed: {path}: {error}` on stderr on failure (exit `1`). Usage errors exit `2`.
 - `tools/build_expanded_sky.py` — builds nested `hyg_v42_tycho2_250k.bin` and `hyg_v42_tycho2_400k.bin` from an explicit expanded CSV or `.csv.gz` through C12's `convert_hyg_catalog`; also provides `package_expanded_gzip` / `gzip_compress_deterministic` for deterministic gzip packaging.
-- `tools/build_real_sky.py` — builds `RealSky.bin` through C12's `convert_hyg_catalog` with explicit approved metadata: display name `HYG v42 Full Catalog (Real Sky)`, rotation `(290, 0, 23.33)`, deterministic date `2026-12-24T00:00:00Z`, `ReadOnly` and `HasCustomName` set, `IsProcedural` clear. Never edits binary bytes directly.
+- `tools/build_real_sky.py` — builds `RealSky.bin` through C12's `convert_hyg_catalog` with explicit approved metadata: display name `HYG v42 Full Catalog (Real Sky)`, rotation `(0, 0, 0)`, deterministic date `2026-12-24T00:00:00Z`, `ReadOnly` and `HasCustomName` set, `IsProcedural` clear. Never edits binary bytes directly.
 - `thestars/` — reusable Python modules: `catalog_format.py` (checked `STRC` codec), `color.py` (Ballesteros/Tanner Helland/spectral helpers), `hyg_csv.py` (typed HYG row reader/transform), `reports.py` (report model and approved message formatters).
 
 ## Converter CLI options
@@ -140,7 +140,7 @@ Validate the generated asset:
 python tools/validate_catalog.py assets/catalogs/RealSky.bin
 ```
 
-Expected full-asset properties: `109,400` stars, `492` heroes, `5,251,456` bytes, `STRC` version `6`, flags `3` (`ReadOnly` + `HasCustomName`, not procedural), rotation `(290, 0, 23.33)` degrees, date `2026-12-24T00:00:00Z`, and `109,400` unique canonical source IDs. Sorting is brightest-first by apparent magnitude with stable source-order tie breaking; the builder writes no subset or debug files.
+Expected full-asset properties: `109,400` stars, `492` heroes, `5,251,456` bytes, `STRC` version `6`, flags `3` (`ReadOnly` + `HasCustomName`, not procedural), rotation `(0, 0, 0)` degrees, date `2026-12-24T00:00:00Z`, and `109,400` unique canonical source IDs. Sorting is brightest-first by apparent magnitude with stable source-order tie breaking; the builder writes no subset or debug files.
 
 ## Running tests and Release install check (source checkout / source archive)
 

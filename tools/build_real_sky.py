@@ -15,7 +15,7 @@ from convert_hyg import ConversionError, convert_hyg_catalog  # noqa: E402
 from thestars.reports import ConversionReport, format_conversion_report  # noqa: E402
 
 DISPLAY_NAME = "HYG v42 Full Catalog (Real Sky)"
-ROTATION = (290.0, 0.0, 23.33)
+ROTATION = (0.0, 0.0, 0.0)
 DATE = "2026-12-24T00:00:00Z"
 
 HELP_INPUT = "Input HYG v42 CSV path."

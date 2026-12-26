@@ -181,9 +181,9 @@ rm -f build/doc_expanded_limit5000.bin
 
 Builds `RealSky.bin` via `convert_hyg_catalog` with fixed approved metadata (`tools/build_real_sky.py`):
 
-- Display name `HYG v42 Full Catalog (Real Sky)`, rotation `(290.0, 0.0, 23.33)` degrees, deterministic date `2026-12-24T00:00:00Z`, `ReadOnly` set, `HasCustomName` set (via non-empty name), `IsProcedural` clear, `generationSeed = 42`, `genParams` all `0.0`.
+- Display name `HYG v42 Full Catalog (Real Sky)`, rotation `(0.0, 0.0, 0.0)` degrees, deterministic date `2026-12-24T00:00:00Z`, `ReadOnly` set, `HasCustomName` set (via non-empty name), `IsProcedural` clear, `generationSeed = 42`, `genParams` all `0.0`.
 - Flags: `-i`/`--input` (required HYG CSV path), `-o`/`--output` (required output path), `--overwrite` (store_true). No `--name`/`--limit` flags (metadata fixed by builder).
-- Expected full-asset properties (`tools/README.md:128`, verified by asset tests): `109,400` stars, `492` heroes, file size `256 + 109400*48 = 5,251,456` bytes, `STRC` v6 flags `3`, rotation `(290, 0, 23.33)`, date `2026-12-24T00:00:00Z`, `109,400` unique origin-qualified source IDs. Never patches binary bytes directly — writes only through `convert_hyg_catalog` atomic codec.
+- Expected full-asset properties (`tools/README.md:128`, verified by asset tests): `109,400` stars, `492` heroes, file size `256 + 109400*48 = 5,251,456` bytes, `STRC` v6 flags `3`, rotation `(0, 0, 0)`, date `2026-12-24T00:00:00Z`, `109,400` unique origin-qualified source IDs. Never patches binary bytes directly — writes only through `convert_hyg_catalog` atomic codec.
 
 Rebuild command (requires local HYG v42 CSV — input is not bundled raw uncompressed):
 
@@ -229,7 +229,7 @@ PYTHONPATH=tools python -c "import sys; from build_expanded_sky import package_e
 
 | File | Stars | Heroes | File size (bytes) | STRC header / metadata | Data license |
 |---|---:|---:|---:|---|---|
-| `assets/catalogs/RealSky.bin` | `109,400` | `492` | `5,251,456` | v6, flags `3` (`ReadOnly`+`HasCustomName`), name `HYG v42 Full Catalog (Real Sky)`, rotation `(290, 0, 23.33)`, date `2026-12-24T00:00:00Z` | HYG **CC BY-SA 4.0** only (no Tycho-2 rows, no NonCommercial restriction) |
+| `assets/catalogs/RealSky.bin` | `109,400` | `492` | `5,251,456` | v6, flags `3` (`ReadOnly`+`HasCustomName`), name `HYG v42 Full Catalog (Real Sky)`, rotation `(0, 0, 0)`, date `2026-12-24T00:00:00Z` | HYG **CC BY-SA 4.0** only (no Tycho-2 rows, no NonCommercial restriction) |
 | `assets/catalogs/hyg_v42_tycho2_250k.bin` | `250,000` | `492` | `12,000,256` | v6, flags `3`, name `HYG v42 + Tycho-2 Brightest 250k` (rotation `(0,0,0)`) | HYG **CC BY-SA 4.0** + Tycho-2 **CC BY-NC 3.0 IGO** (NonCommercial) |
 | `assets/catalogs/hyg_v42_tycho2_400k.bin` | `400,000` | `492` | `19,200,256` | v6, flags `3`, name `HYG v42 + Tycho-2 Brightest 400k` (rotation `(0,0,0)`) | HYG **CC BY-SA 4.0** + Tycho-2 **CC BY-NC 3.0 IGO** (NonCommercial) |
 | `assets/data/hyg_v42_tycho2_400k.csv.gz` | `400,000` CSV data rows (`109,400` HYG + `290,600` non-HIP Tycho-2 rows per test assertions) | n/a (CSV) | `40,310,554` | deterministic gzip `mtime=0`, no filename field | Same combined HYG + Tycho-2 terms |
@@ -239,7 +239,7 @@ Expanded binary and CSV notes (verified by `tests/Python.Tests/test_build_expand
 - Source expanded binaries (if obtained externally) listed HYG rows then Tycho rows; rebuilt TheStars `.bin` files pass each slice through `convert_hyg_catalog` which sorts **brightest-first by apparent visual magnitude** (`apparent_magnitude` ascending, stable ties). Therefore rebuilt binary **record order** is magnitude-sorted, while **record multisets** (48-byte record values) of bundled files match their approved counts/hero counts. Because record order is magnitude-sorted in bundled files, zero-HIP synthesized IDs (`bit63 | file_ordinal`) in the bundled `.bin` decode consistently by file position.
 - Expanded CSV decompresses byte-identically to upstream expanded source CSV; `assets/data/hyg_v42_tycho2_NOTICE.txt` and `assets/data/Tycho2_ReadMe.txt` are verbatim byte-pinned upstream/source notices (SHA-256 pinned in `test_build_expanded_sky.py` — do not edit or reformat them).
 
-Bundled generator default: `TheStarsGenerator` loads `assets/catalogs/RealSky.bin` by default on fresh install (109,400 stars, read-only, rotation `(290, 0, 23.33)`). It can also load the 250k/400k expanded `.bin` files via **Load Catalog...** or by placing them in the catalog browse folder — generator does not restrict `.bin` loading to `RealSky.bin`, but bundled `RealSky.bin` deletion is protected.
+Bundled generator default: `TheStarsGenerator` loads `assets/catalogs/RealSky.bin` by default on fresh install (109,400 stars, read-only, rotation `(0, 0, 0)`). It can also load the 250k/400k expanded `.bin` files via **Load Catalog...** or by placing them in the catalog browse folder — generator does not restrict `.bin` loading to `RealSky.bin`, but bundled `RealSky.bin` deletion is protected.
 
 ## 4. Native Procedural Generator CLI (`TheStarsGenerate`)
 

@@ -179,9 +179,9 @@ In C40 verification, the real generator is launched with isolated temporary `APP
 
 ### 5.3 Final documentation PNG images (real generator captures)
 
-The final images in `docs/images/` are actual captures of the current Release `TheStarsGenerator` rendering bundled real-sky `RealSky.bin` (no synthetic sky presented as real — DESIGN_SPEC §8 asset rule). Each is an exact `1600 x 900` pure client-area capture taken via Win32 `PrintWindow(PW_RENDERFULLCONTENT)` into a full-window bitmap cropped to exact client origin (`ClientToScreen` minus window origin, offset `(8, 31)` physical pixels) and `GetClientRect` dimensions (`1600 x 900`, excluding non-client title bar) on a live running process and encoded as lossless RGB truecolor PNG (`color type 2`, filter `0`):
+The final images in `docs/images/` are actual captures of the 0.1.0 Release `TheStarsGenerator` rendering bundled real-sky `RealSky.bin` (no synthetic sky presented as real — DESIGN_SPEC §8 asset rule). Each is an exact `1600 x 900` pure client-area capture taken via Win32 `PrintWindow(PW_RENDERFULLCONTENT)` into a full-window bitmap cropped to exact client origin (`ClientToScreen` minus window origin, offset `(8, 31)` physical pixels) and `GetClientRect` dimensions (`1600 x 900`, excluding non-client title bar) on a live running process and encoded as lossless RGB truecolor PNG (`color type 2`, filter `0`):
 
-- `docs/images/starfield-view.png` — Starfield tab with bundled `RealSky.bin` real sky and default render settings (`Legacy` `0.5 px` PSF kernel sigma, catalog rotation `(290, 0, 23.33)`).
+- `docs/images/starfield-view.png` — Starfield tab with bundled `RealSky.bin` real sky and default render settings (`Legacy` `0.5 px` PSF kernel sigma). This 0.1.0 capture predates the neutral-orientation asset and shows its former KSP-aligned rotation; current builds default to catalog rotation `(0, 0, 0)`.
 - `docs/images/performance-view.png` — Performance tab after frames have run so frame/GPU values are populated.
 - `docs/images/export-view.png` — Export tab with default `1024` face size, `PNG` format, and `Include Generation Recipe` default checkbox state.
 

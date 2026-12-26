@@ -59,9 +59,9 @@ class BuilderSyntheticTests(unittest.TestCase):
         self.assertFalse(cat.header.is_procedural)
         self.assertEqual(cat.header.display_name, build_real_sky.DISPLAY_NAME)
         self.assertEqual(cat.header.date, build_real_sky.DATE)
-        self.assertAlmostEqual(cat.header.rotation[0], 290.0, delta=1e-5)
+        self.assertAlmostEqual(cat.header.rotation[0], 0.0, delta=1e-5)
         self.assertAlmostEqual(cat.header.rotation[1], 0.0, delta=1e-5)
-        self.assertAlmostEqual(cat.header.rotation[2], 23.33, delta=1e-5)
+        self.assertAlmostEqual(cat.header.rotation[2], 0.0, delta=1e-5)
         self.assertEqual(cat.header.generation_seed, 42)
         self.assertEqual(cat.header.gen_params, (0.0,) * 8)
         self.assertEqual(cat.star_count, 3)
@@ -109,13 +109,13 @@ class BuilderSyntheticTests(unittest.TestCase):
             limit=0,
             strict=False,
             overwrite=True,
-            rotation=(290.0, 0.0, 23.33),
+            rotation=(0.0, 0.0, 0.0),
             date="2026-12-24T00:00:00Z",
         )
 
     def test_cli_errors_and_approved_constants(self):
         self.assertEqual(build_real_sky.DISPLAY_NAME, "HYG v42 Full Catalog (Real Sky)")
-        self.assertEqual(build_real_sky.ROTATION, (290.0, 0.0, 23.33))
+        self.assertEqual(build_real_sky.ROTATION, (0.0, 0.0, 0.0))
         self.assertEqual(build_real_sky.DATE, "2026-12-24T00:00:00Z")
 
         with contextlib.redirect_stderr(io.StringIO()):
@@ -154,9 +154,9 @@ class CommittedRealSkyAssetTests(unittest.TestCase):
         self.assertEqual(h.gen_params, (0.0,) * 8)
         self.assertEqual(h.display_name, "HYG v42 Full Catalog (Real Sky)")
         self.assertEqual(h.date, "2026-12-24T00:00:00Z")
-        self.assertAlmostEqual(h.rotation[0], 290.0, delta=1e-5)
+        self.assertAlmostEqual(h.rotation[0], 0.0, delta=1e-5)
         self.assertAlmostEqual(h.rotation[1], 0.0, delta=1e-5)
-        self.assertAlmostEqual(h.rotation[2], 23.33, delta=1e-5)
+        self.assertAlmostEqual(h.rotation[2], 0.0, delta=1e-5)
         self.assertEqual(self.catalog.star_count, 109_400)
         self.assertEqual(self.catalog.hero_count, 492)
 
