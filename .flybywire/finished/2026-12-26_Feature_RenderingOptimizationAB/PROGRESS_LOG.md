@@ -1310,3 +1310,76 @@ Retained E7 evidence under `build/optimization-ab/experiments/e7/` (`357` files,
 - `baseline/` — pre-E7 CLI-only zero-Soft baseline AMD `hardware/bi0_repeat_{1,2,3}/` reports, `hardware/pixels/` (18 PNG + 18 `.rgba.zlib` + manifest), `hardware/noise_summary.json`, WARP `warp/bi0_timing/` reports and `warp/pixels/` bundle, `baseline_zero_soft_runs.json`.
 - `variant_zero/` — E7 candidate zero-Soft AMD `hardware/bi0_repeat_{1,2,3}/` reports, `hardware/pixels/`, `hardware/noise_summary.json`, WARP `warp/bi0_timing/` and `warp/pixels/`, `pixel_comparison_amd_vs_baseline_bi0.json`, `pixel_comparison_warp_vs_baseline_bi0.json`.
 - `variant_standard/` — E7 candidate default-intensity 36-scenario AMD `hardware/repeat_{1,2,3}/`, `hardware/pixels/`, `hardware/noise_summary.json`, WARP `warp/timing/` and `warp/pixels/`, `pixel_comparison_amd_vs_e2.json`, `pixel_comparison_warp_vs_e2.json`.
+
+### Phase 3 Final Audit — Raw Evidence, Gate Verdicts, and Final Packages (2026-12-26)
+
+- Baseline diff range: `79a0069..e4eb31c` (`37 files changed, 3823 insertions(+), 316 deletions(-)`). Audited `HEAD` = `e4eb31c52ead0b4c2267f0f685c71a2024a66e45` and `origin/main` = `e4eb31c52ead0b4c2267f0f685c71a2024a66e45` (all accepted production code and prior logs already committed and pushed). Accepted: E1 (`711f794`), E2 (`ba7002b`), E6 (`c5de62f`), E7 (`e4eb31c`); E0 baseline (`700c0bd`). Reverted E3/E4/E5: log commits `3a16b80`, `fb426a4`, `68c468b` each verified touching ONLY this `PROGRESS_LOG.md`.
+- **No production changes made** (0 blocking defects found). No commits, no pushes. Frozen `GATES.md` untouched (`SHA-256` = `834538ebb328a71459b38d355b36334a189e8b954667a3c24a2edbee8e76ee16` before and after). Full audit report written to `.flybywire/active/2026-12-26_Feature_RenderingOptimizationAB/AUDIT_REPORT.md`; retained audit JSON/logs in `build/optimization-ab/audit/`; new packages in `build/optimization-ab/final-packages/`. Historical `build/release/` packages and acceptance JSON untouched.
+
+#### Gate Verdicts (Frozen Taxonomy)
+
+| Gate | Verdict | Basis |
+|---|---|---|
+| G1 | **PASS** | E0 baseline timings/noise & pixels retained at 1080p/1440p/4K with 3 AMD repeats (`build/optimization-ab/baseline/`). |
+| G2 | **PASS** | All E1–E7 isolated before/after with pass/total/CPU where relevant and explicit accept/revert vs noise (`experiments/e1..e7/`, ledger confirmed). |
+| G3 | **PASS** | Classic `18/18` bit-identical E0->current on AMD & WARP; cumulative Soft max `3/255` (mean <= `0.000251`, RMS <= `0.0161`); E6/E7 exact-path pixel checks bit-identical; 1440p current & packaged images visually inspected. |
+| G4 | **PASS** | Fresh main Debug/Release builds `rc=0`; full CTest `38/38` PASS both configs; extracted-package consumer, smoke, and repo doc audit pass. |
+| G5 | **PASS** | E3/E4/E5 code absent and reverted; accepted E1/E2/E6/E7 documented in docs/changelog/tests; production source committed/pushed at `origin/main = e4eb31c`; only audit `PROGRESS_LOG.md` and `AUDIT_REPORT.md` left uncommitted per explicit no-commit instruction. |
+
+**Session verdict**: `CONTINUE` (all gates `PASS`; session may close by parent workflow).
+
+#### Code / Layout / Reverted-Code Review (`build/optimization-ab/audit/code_and_layout_review.json`)
+
+- Layering clean: Core headers pure domain types; `D3D11Renderer`/`D3D11GpuTimer` own GPU passes/timer masks; `BenchmarkRunner` uses interfaces and scenario `BloomIntensity` for `expectedActive`; CLI/custom flags in `tools/benchmark/main.cpp`; generator policy/UI wiring in `Composition.cpp`/`ImGuiGeneratorView.cpp` with centralized `UiStrings`.
+- CPU/HLSL layouts programmatically cross-checked `True`: `GpuStarData`/`StarData` 48 B (magnitude at 28), `StarSplatConstants` 96 B (`c5` 80/92), composite 48 B, prefilter 48 B all match offsets. Pass masks: Classic `0x21`, nonzero Soft `0x2F`, zero-bloom Soft `0x21`; Upscale never active. Per-cohort `ActivePassMask` publication sets `PassGpuTimeValid` and `GpuTimingsFrameSequence` from same `bestMask`/`bestFrameSeq`; `BenchmarkRunner` samples only valid passes inside unique accepted GPU cohorts.
+- Rotation/flux/exposure verified once: unrotated `dst.Direction` upload + CB catalog rotation in shader, CPU visible count uses same `RotateDirection`, shader `pow(10.0f, -0.4f * star.ApparentMagnitude)` flux, exposure applied once in `StarSplat`. E6 `VisibleCountValid` stale semantics distinct from `CountsValid`/`CatalogStarCount`; export suppresses internal count work; UI row hidden when `!(CountsValid && VisibleCountValid)`. Zero-bloom `SoftComposite` bound `t1 = hdrSrv` with `BloomIntensity = 0.0` -> exact `0` bloom term and verified `0.0` diff vs Classic star-only. E3/E4/E5 reverted markers absent (`True` on all checks).
+- Minor non-blocking note: `D3D11Renderer.h` `GetStatistics` comment says `(other 5 passes valid)` for SoftHdr — applies at `BloomIntensity > 0`; zero-bloom 2-pass rule is accurate in `Render` comment, docs, and changelog. Not edited per audit no-production-change rule.
+
+#### Main `build/windows-msvc` Offline Builds and Full CTest
+
+- Offline configure: `cmake --preset windows-msvc -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON` -> `rc=0`, wall `0.99s`. `CMakeCache.txt` backed up before and restored byte-for-byte with original `mtime_ns` afterwards (`cacheRestoredExact = True`). `_deps` git HEAD pins verified exact (`imgui` `1ddd7ee13d12cf2663ca175141e38398fab39711`, `nlohmann_json` `55f93686c01528224f448c19128836e7df245f72`).
+
+| Step | rc | Wall (s) | Result |
+|---|---:|---:|---|
+| Build `windows-msvc-debug` | 0 | 18.13 | Built Debug runtimes/tests |
+| Build `windows-msvc-release` | 0 | 24.19 | Built Release runtimes/tests |
+| CTest `--preset windows-msvc-debug` (full) | 0 | 204.61 | `100% tests passed, 0 tests failed out of 38`, CTest `Total Test time (real) = 204.58 sec` |
+| CTest `--preset windows-msvc-release` (full) | 0 | 91.35 | `100% tests passed, 0 tests failed out of 38`, CTest `Total Test time (real) =  91.32 sec` |
+| Debug `TheStarsGenerator.exe --version` | 0 | — | Exact `'TheStars Generator 0.1.0\n'` |
+| `python -B tests/Python.Tests/test_doc_audit.py` | 0 | — | `Ran 9 tests ... OK` (9/9) |
+
+#### Package Rebuild (`tools/build_release_package.py` to `build/optimization-ab/final-packages/`) and Separate Verification
+
+`git status --short` was empty at package build time. Builder `rc=0` wall `5.94s` (built-in pin/21-header/target-export/asset-byte/forbidden checks all passed; 0 staging leftovers). Sidecars and `SHA256SUMS.txt` verified. Historical `build/release/` untouched and still matches its own `SHA256SUMS.txt`; historical acceptance JSON not used or modified.
+
+| Package | New SHA-256 | Size (bytes) | Members | Historical SHA-256 (different from new) |
+|---|---|---:|---:|---|
+| Binary `TheStarsGenerator-0.1.0-win-x64.zip` | `e0ef51f3c2a19ab1235cb30aed1f47747f363a5a0d375b7c6945cc7c7a64abac` | `63,121,400` | 69 | `0570c9b08f4f0181573d013abaee214c0018cdc680ce3c84d81d3121200c4899` |
+| Source `TheStars-0.1.0-source.zip` | `3ce84126f45d8db6902f59875cd5df788a79819f8b647dde455f23db9b1bdc54` | `61,896,268` | 343 | `2ea63e8bb8a2c1554add89bc9d0595a059120b14646285953bc6cf014b321591` |
+
+Separate package verification verdict: **PASS** (`audit/package_verification.json`, `package_runtime_results.json`, `package_build_result.json`):
+- Forbidden/path checks: binary 69 members and source 343 members -> 0 `find_forbidden` violations, 0 unsafe `..`/absolute paths, 0 `.flybywire/active` source members, 0 forbidden files on extracted trees even after running exes and Python tools (`PYTHONDONTWRITEBYTECODE=1`).
+- Source archive provenance: 343/343 members content-identical to `e4eb31c` git blobs (1 pre-existing CRLF working-tree file `ImGuiDx11Backend.cpp` differs raw bytes by CRLF only; 0 content mismatches after CRLF normalization).
+- Extracted binary package: `--version` exact (`rc=0`); `--smoke` exact stdout (`rc=0`, extracted `RealSky.bin` used, BMP `5,760,054` B, `rendererRestoredBitExact=1`, `rotationFrameUploadsAdded=0`); benchmark `--smoke --driver hardware` `rc=0`, `complete=True`, `16/16`, `referenceGrade=False`; benchmark `--custom` (1080p+1440p Classic/Soft Legacy/Angular) `rc=0`, `complete=True`, `8/8`, `referenceGrade=False`, pass sample/active consistency true; custom `--bloom-intensity 0` `rc=0`, 2 scenarios, zero-bloom passes all `expectedActive=false` and `sampleCount=0`, `referenceGrade=False`; packaged `benchmark_pixels.py pack` packed 8 scenarios (`rc=0`); packaged `validate_catalog.py` validated packaged `RealSky.bin` (`109,400` stars, `rc=0`).
+- External `find_package` consumer from packaged `docs/INTEGRATION.md` §2 against extracted package: cfg/build/run `rc=[0,0,0]`, exact stdout `'EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144\n'`, stderr `''`.
+- Docs links/anchors & licenses: binary 10 md / 107 links checked -> 0 errors, 0 plain http; source 90 md / 148 links checked -> 0 errors, 0 plain http. `LICENSE`, `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md` byte-identical to repo in both; `CC BY-SA 4.0`, `NonCommercial`, and both pins present.
+
+#### Cumulative Accepted Performance (Separated Scopes, Retained Evidence Cross-Checked)
+
+Chain continuity exact: `E1.varMean == E2.baseMean`, `mean(E0 retained repeat reports) == E1.baseMean`, and `mean(E2 retained repeat reports) == E2.varMean` with max gap `0.0 ms` across all 36 scenarios. Three scopes kept separate and never multiplied together (full detail in `audit/cumulative_performance.json`):
+
+- **Scope A — Default-matrix static SoftHdr GPU cumulative (E0 -> E1 -> E2, default path unchanged by E6/E7)**:
+  - Group mean Soft GPU time `0.692067 ms -> 0.632405 ms -> 0.555183 ms`. Mean of per-scenario cumulative gain = **`+20.9285%`** (per-scenario range `+8.9188%` to `+36.822%`; identity `1-(1-g1)(1-g2)` residual `0.0`). Ratio of group mean times reduction = **`+19.779%`**.
+  - By resolution (mean of per-scenario cumulative % / ratio of group mean ms %): 1080p `+15.23%` / `+11.98%` (`0.5151 -> 0.4534 ms`), 1440p `+20.46%` / `+17.58%` (`0.6262 -> 0.5161 ms`), 4K `+27.09%` / `+25.55%` (`0.9349 -> 0.6961 ms`).
+  - Cumulative pixels vs E0 fresh compare: Classic `18/18` bit-identical on AMD and WARP; SoftHdr worst max `3/255`, worst mean `0.0002439` (AMD) / `0.0002514` (WARP) byte, worst RMS `0.01584` / `0.01609` byte.
+  - Classic control cumulative timing mean `+0.50%` median `+0.003%` (Classic code unchanged, pixels bit-identical).
+- **Scope B — E6 moving-camera CPU `Render` time (separate CPU metric; interleaved same-code `0` vs `250 ms` policy at 1440p)**: `proc50k` `2.1224 -> 0.0132 ms` (`+99.376%` mean gain), `bundled400k` `16.8141 -> 0.0667 ms` (`+99.603%`), `proc500k` `21.2299 -> 0.0955 ms` (`+99.550%`); visible-count updates/s `340.38 -> 3.75`, `53.37 -> 3.61`, `42.55 -> 3.75` Hz. E6 static GPU unchanged within noise.
+- **Scope C — E7 zero-bloom incremental on pre-E7 runtime (which already includes E1/E2/E6; 18 intensity-0 Soft scenarios)**: total GPU gain mean `+29.1291%` (min `+11.297%`); by resolution 1080p `+21.41%`, 1440p `+27.73%`, 4K `+38.25%`; CPU submit `+18.64%` mean. Not compounded into Scope A; E0 had no intensity-0 baseline so no full E0->E7 zero-bloom ratio is fabricated.
+
+#### Audit Preservation, Cache Restoration, and Cleanup
+
+- Protected manifest (`1,610` files: all prior baseline/experiment reports, historical `build/release/` packages and acceptance JSON, C28 export files, prior artifact dirs, `GATES.md`) verified **`0` sha256/size/`mtime_ns` mismatches** (`audit/preservation_summary.json`). C28 restored from pre-audit byte/mtime copies after main CTest.
+- Real APPDATA exact (`session.json` sha `43a08b7af9677957cbbfc0cf147bc16e8270297b70ab4840e3c3277f828fe66e` mtime `1798273298328593300`, `settings.json` sha `bbd0e9602e736af4b8d0f4e5ec406f9dffe132a232a0b6794d8811529292c43a` mtime `1798273298322563700`, exact listing `['session.json', 'settings.json']`); `Documents/TheStars` absent.
+- Removed `build/optimization-ab/work/` **entirely** (isolated `work/build` tree plus all temporary audit scripts, manifests, backups, extracted packages, smoke/consumer/benchmark scratch). `__pycache__` count = `0` repo-wide. `build/optimization-ab/` contains only `['audit', 'baseline', 'experiments', 'final-packages']`. Main `build/windows-msvc` holds freshly built Debug/Release runtimes with original `CMakeCache.txt` bytes/mtime restored.
+
+Final deliverables: `AUDIT_REPORT.md` (session folder), this `PROGRESS_LOG.md` section, `build/optimization-ab/audit/` evidence files, and `build/optimization-ab/final-packages/` packages (binary `TheStarsGenerator-0.1.0-win-x64.zip` sha `e0ef51f3...abac`, source `TheStars-0.1.0-source.zip` sha `3ce84126...4bdc`).
