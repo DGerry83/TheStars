@@ -175,17 +175,50 @@ function(thestars_add_star_splat_shaders target_name)
     set(ps_header "${THESTARS_LAST_SHADER_FXC_HEADER}")
     set(ps_asm "${THESTARS_LAST_SHADER_ASM}")
 
+    thestars_compile_hlsl(
+        BASENAME "StarSplatVisibility.compute"
+        SOURCE "${THESTARS_SHADER_SOURCE_DIR}/StarSplatCompact.compute.hlsl"
+        PROFILE "cs_5_0"
+        ENTRY "Visibility"
+        ARRAY_SYMBOL "kStarSplatVisibilityShader"
+    )
+    set(visibility_cso "${THESTARS_LAST_SHADER_CSO}")
+    set(visibility_header "${THESTARS_LAST_SHADER_FXC_HEADER}")
+    set(visibility_asm "${THESTARS_LAST_SHADER_ASM}")
+
+    thestars_compile_hlsl(
+        BASENAME "StarSplatScanBlocks.compute"
+        SOURCE "${THESTARS_SHADER_SOURCE_DIR}/StarSplatCompact.compute.hlsl"
+        PROFILE "cs_5_0"
+        ENTRY "ScanBlocks"
+        ARRAY_SYMBOL "kStarSplatScanBlocksShader"
+    )
+    set(scan_blocks_cso "${THESTARS_LAST_SHADER_CSO}")
+    set(scan_blocks_header "${THESTARS_LAST_SHADER_FXC_HEADER}")
+    set(scan_blocks_asm "${THESTARS_LAST_SHADER_ASM}")
+
+    thestars_compile_hlsl(
+        BASENAME "StarSplatScatter.compute"
+        SOURCE "${THESTARS_SHADER_SOURCE_DIR}/StarSplatCompact.compute.hlsl"
+        PROFILE "cs_5_0"
+        ENTRY "Scatter"
+        ARRAY_SYMBOL "kStarSplatScatterShader"
+    )
+    set(scatter_cso "${THESTARS_LAST_SHADER_CSO}")
+    set(scatter_header "${THESTARS_LAST_SHADER_FXC_HEADER}")
+    set(scatter_asm "${THESTARS_LAST_SHADER_ASM}")
+
     thestars_add_shader_bundle(
         TARGET "${target_name}"
         BUNDLE_TARGET "TheStarsShaders"
         NAMESPACE "TheStars"
         HEADER_NAME "StarSplatShaders.h"
         SOURCE_NAME "StarSplatShaders.cpp"
-        SYMBOLS "kStarSplatVertexShader;kStarSplatPixelShader"
-        ENTRY_POINTS "main;main"
-        ENTRY_CONSTANTS "kStarSplatVertexEntryPoint;kStarSplatPixelEntryPoint"
-        FXC_HEADERS "${vs_header};${ps_header}"
-        ARTIFACTS "${vs_cso};${ps_cso};${vs_asm};${ps_asm};${vs_header};${ps_header}"
+        SYMBOLS "kStarSplatVertexShader;kStarSplatPixelShader;kStarSplatVisibilityShader;kStarSplatScanBlocksShader;kStarSplatScatterShader"
+        ENTRY_POINTS "main;main;Visibility;ScanBlocks;Scatter"
+        ENTRY_CONSTANTS "kStarSplatVertexEntryPoint;kStarSplatPixelEntryPoint;kStarSplatVisibilityEntryPoint;kStarSplatScanBlocksEntryPoint;kStarSplatScatterEntryPoint"
+        FXC_HEADERS "${vs_header};${ps_header};${visibility_header};${scan_blocks_header};${scatter_header}"
+        ARTIFACTS "${vs_cso};${ps_cso};${visibility_cso};${scan_blocks_cso};${scatter_cso};${vs_asm};${ps_asm};${visibility_asm};${scan_blocks_asm};${scatter_asm};${vs_header};${ps_header};${visibility_header};${scan_blocks_header};${scatter_header}"
     )
 endfunction()
 

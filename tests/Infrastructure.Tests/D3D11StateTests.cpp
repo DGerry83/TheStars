@@ -5,6 +5,7 @@
 #include "Core/Rendering/StarProjection.h"
 #include "Infrastructure/Rendering/D3D11/D3D11ResourceFactory.h"
 #include "Infrastructure/Rendering/D3D11/D3D11TestSeam.h"
+#include "StarSplatShaders.h"
 #include "TheStars/Core/Camera.h"
 #include "TheStars/Core/Catalog.h"
 #include "TheStars/Core/RenderSettings.h"
@@ -307,6 +308,10 @@ struct StateSnapshot
     UINT ScissorCount = 0;
     ComPtr<ID3D11VertexShader> Vs;
     ComPtr<ID3D11PixelShader> Ps;
+    ComPtr<ID3D11ComputeShader> Cs;
+    ComPtr<ID3D11Buffer> CsCb0;
+    ComPtr<ID3D11ShaderResourceView> CsSrv0;
+    std::array<ComPtr<ID3D11UnorderedAccessView>, 5> CsUavs;
     ComPtr<ID3D11Buffer> VsCb0;
     ComPtr<ID3D11Buffer> PsCb0;
     ComPtr<ID3D11Buffer> VsCb1;
@@ -349,6 +354,18 @@ struct StateSnapshot
         UINT cc = 0;
         context->VSGetShader(Vs.GetAddressOf(), nullptr, &cc);
         context->PSGetShader(Ps.GetAddressOf(), nullptr, &cc);
+        Cs.Reset();
+        context->CSGetShader(Cs.GetAddressOf(), nullptr, &cc);
+        CsCb0.Reset();
+        CsSrv0.Reset();
+        context->CSGetConstantBuffers(0, 1, CsCb0.ReleaseAndGetAddressOf());
+        context->CSGetShaderResources(0, 1, CsSrv0.ReleaseAndGetAddressOf());
+        ID3D11UnorderedAccessView* csUavs[5] = {};
+        context->CSGetUnorderedAccessViews(0, 5, csUavs);
+        for (std::size_t i = 0; i < CsUavs.size(); ++i)
+        {
+            CsUavs[i].Attach(csUavs[i]);
+        }
         VsCb0.Reset();
         PsCb0.Reset();
         VsCb1.Reset();
@@ -409,7 +426,9 @@ bool StatesMatch(const StateSnapshot& a, const StateSnapshot& b)
             return false;
         }
     }
-    if (a.Vs.Get() != b.Vs.Get() || a.Ps.Get() != b.Ps.Get()) return false;
+    if (a.Vs.Get() != b.Vs.Get() || a.Ps.Get() != b.Ps.Get() || a.Cs.Get() != b.Cs.Get()) return false;
+    if (a.CsCb0.Get() != b.CsCb0.Get() || a.CsSrv0.Get() != b.CsSrv0.Get()) return false;
+    for (std::size_t i = 0; i < a.CsUavs.size(); ++i) if (a.CsUavs[i].Get() != b.CsUavs[i].Get()) return false;
     if (a.VsCb0.Get() != b.VsCb0.Get() || a.PsCb0.Get() != b.PsCb0.Get()) return false;
     if (a.VsCb1.Get() != b.VsCb1.Get() || a.PsCb1.Get() != b.PsCb1.Get()) return false;
     for (std::size_t i = 0; i < 16; ++i)
@@ -445,6 +464,9 @@ struct PoisonSet
     ComPtr<ID3D11Texture2D> SrvTexB;
     ComPtr<ID3D11ShaderResourceView> SrvA;
     ComPtr<ID3D11ShaderResourceView> SrvB;
+    ComPtr<ID3D11ComputeShader> Cs;
+    ComPtr<ID3D11Buffer> CsUavBuffer;
+    ComPtr<ID3D11UnorderedAccessView> CsUav;
 };
 
 bool BuildPoisonSet(ID3D11Device* device, PoisonSet& p)
@@ -562,6 +584,21 @@ bool BuildPoisonSet(ID3D11Device* device, PoisonSet& p)
     if (!svA.HasValue() || !svB.HasValue()) return false;
     p.SrvA = std::move(svA).Value();
     p.SrvB = std::move(svB).Value();
+
+    auto cs = D3D11ResourceFactory::CreateComputeShader(
+        device, kStarSplatScatterShader, kStarSplatScatterShaderSize, "p.cs");
+    auto csBuffer = D3D11ResourceFactory::CreateStructuredBuffer(device, 4, 64, true, nullptr, "p.csBuffer");
+    if (!cs.HasValue() || !csBuffer.HasValue()) return false;
+    p.Cs = std::move(cs).Value();
+    p.CsUavBuffer = std::move(csBuffer).Value();
+    D3D11_UNORDERED_ACCESS_VIEW_DESC csUavDesc{};
+    csUavDesc.Format = DXGI_FORMAT_UNKNOWN;
+    csUavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    csUavDesc.Buffer.NumElements = 64;
+    auto csUav = D3D11ResourceFactory::CreateUnorderedAccessView(
+        device, p.CsUavBuffer.Get(), &csUavDesc, "p.csUav");
+    if (!csUav.HasValue()) return false;
+    p.CsUav = std::move(csUav).Value();
     return true;
 }
 
@@ -583,6 +620,13 @@ void ApplyPoison(ID3D11DeviceContext* context, const PoisonSet& p, bool includeT
 
     context->VSSetShader(nullptr, nullptr, 0);
     context->PSSetShader(nullptr, nullptr, 0);
+    context->CSSetShader(p.Cs.Get(), nullptr, 0);
+    ID3D11Buffer* csCb = p.ExtraCb.Get();
+    context->CSSetConstantBuffers(0, 1, &csCb);
+    ID3D11ShaderResourceView* csSrv = p.SrvA.Get();
+    context->CSSetShaderResources(0, 1, &csSrv);
+    ID3D11UnorderedAccessView* csUavs[5] = {p.CsUav.Get(), p.CsUav.Get(), p.CsUav.Get(), p.CsUav.Get(), p.CsUav.Get()};
+    context->CSSetUnorderedAccessViews(0, 5, csUavs, nullptr);
     ID3D11Buffer* vsCb = p.VsCb.Get();
     ID3D11Buffer* psCb = p.PsCb.Get();
     context->VSSetConstantBuffers(0, 1, &vsCb);

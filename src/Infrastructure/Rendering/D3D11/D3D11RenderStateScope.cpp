@@ -29,6 +29,21 @@ D3D11RenderStateScope::D3D11RenderStateScope(ID3D11DeviceContext* context) noexc
     UINT psClassCount = 0;
     Context_->VSGetShader(VertexShader_.GetAddressOf(), nullptr, &vsClassCount);
     Context_->PSGetShader(PixelShader_.GetAddressOf(), nullptr, &psClassCount);
+    UINT csClassCount = 0;
+    Context_->CSGetShader(ComputeShader_.GetAddressOf(), nullptr, &csClassCount);
+
+    ID3D11Buffer* csCb = nullptr;
+    Context_->CSGetConstantBuffers(0, 1, &csCb);
+    CsConstantBuffer_.Attach(csCb);
+    ID3D11ShaderResourceView* csSrv = nullptr;
+    Context_->CSGetShaderResources(0, 1, &csSrv);
+    CsSrv0_.Attach(csSrv);
+    ID3D11UnorderedAccessView* csUavs[kCapturedCsUavSlots] = {};
+    Context_->CSGetUnorderedAccessViews(0, static_cast<UINT>(kCapturedCsUavSlots), csUavs);
+    for (std::size_t i = 0; i < kCapturedCsUavSlots; ++i)
+    {
+        CsUavs_[i].Attach(csUavs[i]);
+    }
 
     ID3D11Buffer* vsCb = nullptr;
     Context_->VSGetConstantBuffers(0, 1, &vsCb);
@@ -83,6 +98,20 @@ void D3D11RenderStateScope::Restore() noexcept
     Context_->IASetVertexBuffers(0, 1, &vb0, &VertexBufferStride_, &VertexBufferOffset_);
     Context_->IASetIndexBuffer(IndexBuffer_.Get(), IndexFormat_, IndexOffset_);
 
+    ID3D11UnorderedAccessView* nullCsUavs[kCapturedCsUavSlots] = {};
+    Context_->CSSetUnorderedAccessViews(0, static_cast<UINT>(kCapturedCsUavSlots), nullCsUavs, nullptr);
+    Context_->CSSetShader(ComputeShader_.Get(), nullptr, 0);
+    ID3D11Buffer* csCb = CsConstantBuffer_.Get();
+    Context_->CSSetConstantBuffers(0, 1, &csCb);
+    ID3D11ShaderResourceView* csSrv = CsSrv0_.Get();
+    Context_->CSSetShaderResources(0, 1, &csSrv);
+    ID3D11UnorderedAccessView* csUavs[kCapturedCsUavSlots];
+    for (std::size_t i = 0; i < kCapturedCsUavSlots; ++i)
+    {
+        csUavs[i] = CsUavs_[i].Get();
+    }
+    Context_->CSSetUnorderedAccessViews(0, static_cast<UINT>(kCapturedCsUavSlots), csUavs, nullptr);
+
     Context_->VSSetShader(VertexShader_.Get(), nullptr, 0);
     Context_->PSSetShader(PixelShader_.Get(), nullptr, 0);
     ID3D11Buffer* vsCb = VsConstantBuffer_.Get();
@@ -129,6 +158,10 @@ void D3D11RenderStateScope::Restore() noexcept
     PsSampler0_.Reset();
     VsSrvs_.fill(Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>{});
     PsSrvs_.fill(Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>{});
+    ComputeShader_.Reset();
+    CsConstantBuffer_.Reset();
+    CsSrv0_.Reset();
+    CsUavs_.fill(Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>{});
     InputLayout_.Reset();
     VertexBuffer0_.Reset();
     IndexBuffer_.Reset();

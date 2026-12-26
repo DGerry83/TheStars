@@ -430,6 +430,7 @@ int main()
     ExpectInvalidStage(D3D11ResourceFactory::CreateSamplerState(nullptr, samplerDesc, "nd.sampler"), "nd.sampler", "null device CreateSamplerState");
     ExpectInvalidStage(D3D11ResourceFactory::CreateVertexShader(nullptr, badBytecode.data(), badBytecode.size(), "nd.vs"), "nd.vs", "null device CreateVertexShader");
     ExpectInvalidStage(D3D11ResourceFactory::CreatePixelShader(nullptr, badBytecode.data(), badBytecode.size(), "nd.ps"), "nd.ps", "null device CreatePixelShader");
+    ExpectInvalidStage(D3D11ResourceFactory::CreateComputeShader(nullptr, badBytecode.data(), badBytecode.size(), "nd.cs"), "nd.cs", "null device CreateComputeShader");
     ExpectInvalidStage(D3D11ResourceFactory::CreateInputLayout(nullptr, badBytecode.data(), badBytecode.size(), &element, 1, "nd.layout"), "nd.layout", "null device CreateInputLayout");
     ExpectInvalidStage(D3D11ResourceFactory::CreateRenderTargetTexture(nullptr, 16, 16, DXGI_FORMAT_R8G8B8A8_UNORM, 0, "nd.bundle"), "nd.bundle", "null device CreateRenderTargetTexture");
 
@@ -461,6 +462,8 @@ int main()
     ExpectInvalidStage(D3D11ResourceFactory::CreateUnorderedAccessView(device.Get(), nullptr, nullptr, "bad.nullUavResource"), "bad.nullUavResource", "null UAV resource");
     ExpectInvalidStage(D3D11ResourceFactory::CreateVertexShader(device.Get(), nullptr, badBytecode.size(), "bad.nullVsBytes"), "bad.nullVsBytes", "null VS bytecode");
     ExpectInvalidStage(D3D11ResourceFactory::CreatePixelShader(device.Get(), badBytecode.data(), 0, "bad.zeroPsBytes"), "bad.zeroPsBytes", "zero PS bytecode size");
+    ExpectInvalidStage(D3D11ResourceFactory::CreateComputeShader(device.Get(), nullptr, badBytecode.size(), "bad.nullCsBytes"), "bad.nullCsBytes", "null CS bytecode");
+    ExpectInvalidStage(D3D11ResourceFactory::CreateComputeShader(device.Get(), badBytecode.data(), 0, "bad.zeroCsBytes"), "bad.zeroCsBytes", "zero CS bytecode size");
     ExpectInvalidStage(D3D11ResourceFactory::CreateInputLayout(device.Get(), badBytecode.data(), badBytecode.size(), nullptr, 1, "bad.nullElements"), "bad.nullElements", "null input elements");
     ExpectInvalidStage(D3D11ResourceFactory::CreateInputLayout(device.Get(), badBytecode.data(), badBytecode.size(), &element, 0, "bad.zeroElements"), "bad.zeroElements", "zero input element count");
     ExpectInvalidStage(D3D11ResourceFactory::CreateRenderTargetTexture(device.Get(), 0, 16, DXGI_FORMAT_R8G8B8A8_UNORM, 0, "bad.zeroBundleWidth"), "bad.zeroBundleWidth", "zero width composite RT bundle");
@@ -470,6 +473,8 @@ int main()
         ExpectCreationFailureStage(badVs, "fail.vsBytecode", "real D3D11 invalid VS bytecode failure");
         auto badPs = D3D11ResourceFactory::CreatePixelShader(device.Get(), badBytecode.data(), badBytecode.size(), "fail.psBytecode");
         ExpectCreationFailureStage(badPs, "fail.psBytecode", "real D3D11 invalid PS bytecode failure");
+        auto badCs = D3D11ResourceFactory::CreateComputeShader(device.Get(), badBytecode.data(), badBytecode.size(), "fail.csBytecode");
+        ExpectCreationFailureStage(badCs, "fail.csBytecode", "real D3D11 invalid CS bytecode failure");
         auto badLayout = D3D11ResourceFactory::CreateInputLayout(device.Get(), badBytecode.data(), badBytecode.size(), &element, 1, "fail.inputLayout");
         ExpectCreationFailureStage(badLayout, "fail.inputLayout", "real D3D11 invalid input layout bytecode failure");
 

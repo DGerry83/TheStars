@@ -120,6 +120,13 @@ public:
         const char* stageName,
         D3D11FaultContext* faultContext = nullptr);
 
+    static Result<Microsoft::WRL::ComPtr<ID3D11ComputeShader>> CreateComputeShader(
+        ID3D11Device* device,
+        const void* bytecode,
+        std::size_t bytecodeSize,
+        const char* stageName,
+        D3D11FaultContext* faultContext = nullptr);
+
     static Result<Microsoft::WRL::ComPtr<ID3D11InputLayout>> CreateInputLayout(
         ID3D11Device* device,
         const void* shaderBytecode,

@@ -24,6 +24,7 @@ public:
 private:
     static constexpr std::size_t kMaxViewports = 16;
     static constexpr std::size_t kCapturedSrvSlots = 16;
+    static constexpr std::size_t kCapturedCsUavSlots = 5;
 
     ID3D11DeviceContext* Context_ = nullptr;
     bool Restored_ = false;
@@ -46,6 +47,10 @@ private:
     Microsoft::WRL::ComPtr<ID3D11SamplerState> PsSampler0_;
     std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, kCapturedSrvSlots> VsSrvs_;
     std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, kCapturedSrvSlots> PsSrvs_;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> ComputeShader_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> CsConstantBuffer_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> CsSrv0_;
+    std::array<Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>, kCapturedCsUavSlots> CsUavs_;
 
     Microsoft::WRL::ComPtr<ID3D11InputLayout> InputLayout_;
     D3D11_PRIMITIVE_TOPOLOGY Topology_ = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;

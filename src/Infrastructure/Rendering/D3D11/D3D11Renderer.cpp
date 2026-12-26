@@ -90,6 +90,22 @@ static_assert(offsetof(StarSplatConstantsData, LegacyPixelSigma) == 76);
 static_assert(offsetof(StarSplatConstantsData, RotationX) == 80);
 static_assert(offsetof(StarSplatConstantsData, CatalogCount) == 92);
 
+struct UintBufferResources
+{
+    ComPtr<ID3D11Buffer> Buffer;
+    ComPtr<ID3D11UnorderedAccessView> Uav;
+};
+
+struct OrderedCompactionResources
+{
+    UintBufferResources Visibility;
+    UintBufferResources LocalPrefixes;
+    UintBufferResources BlockTotals;
+    UintBufferResources VisibleIndices;
+    UintBufferResources IndirectArgs;
+    ComPtr<ID3D11ShaderResourceView> VisibleIndicesSrv;
+};
+
 struct alignas(16) ClassicCompositeConstantsData
 {
     float ScreenSize[2];
@@ -177,6 +193,99 @@ Error MakeDeviceLostLatchedError(long platformCode)
     error.Field = "device";
     error.PlatformCode = static_cast<std::int64_t>(platformCode);
     return error;
+}
+
+Result<ComPtr<ID3D11UnorderedAccessView>> CreateCounterlessUav(
+    ID3D11Device* device,
+    ID3D11Buffer* buffer,
+    std::uint32_t elementCount,
+    const char* stageName,
+    D3D11FaultContext* faultContext)
+{
+    D3D11_UNORDERED_ACCESS_VIEW_DESC desc{};
+    desc.Format = DXGI_FORMAT_UNKNOWN;
+    desc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    desc.Buffer.NumElements = elementCount;
+    return D3D11ResourceFactory::CreateUnorderedAccessView(device, buffer, &desc, stageName, faultContext);
+}
+
+Result<UintBufferResources> CreateUintBufferResources(
+    ID3D11Device* device,
+    std::uint32_t elementCount,
+    const char* stageName,
+    D3D11FaultContext* faultContext)
+{
+    auto bufferResult = D3D11ResourceFactory::CreateStructuredBuffer(
+        device, sizeof(std::uint32_t), elementCount, true, nullptr, stageName, faultContext);
+    if (bufferResult.HasError())
+    {
+        return Result<UintBufferResources>::Failure(bufferResult.Error());
+    }
+
+    UintBufferResources resources;
+    resources.Buffer = std::move(bufferResult).Value();
+    auto uavResult = CreateCounterlessUav(device, resources.Buffer.Get(), elementCount, stageName, faultContext);
+    if (uavResult.HasError())
+    {
+        return Result<UintBufferResources>::Failure(uavResult.Error());
+    }
+    resources.Uav = std::move(uavResult).Value();
+    return Result<UintBufferResources>::Success(std::move(resources));
+}
+
+Result<OrderedCompactionResources> CreateOrderedCompactionResources(
+    ID3D11Device* device,
+    std::uint32_t catalogCount,
+    D3D11FaultContext* faultContext)
+{
+    OrderedCompactionResources resources;
+    const std::uint32_t blockCount = catalogCount / 256U + (catalogCount % 256U != 0U ? 1U : 0U);
+
+    auto visibility = CreateUintBufferResources(device, catalogCount, "catalog.visibility", faultContext);
+    if (visibility.HasError()) return Result<OrderedCompactionResources>::Failure(visibility.Error());
+    resources.Visibility = std::move(visibility).Value();
+
+    auto prefixes = CreateUintBufferResources(device, catalogCount, "catalog.localPrefixes", faultContext);
+    if (prefixes.HasError()) return Result<OrderedCompactionResources>::Failure(prefixes.Error());
+    resources.LocalPrefixes = std::move(prefixes).Value();
+
+    auto totals = CreateUintBufferResources(device, blockCount, "catalog.blockTotals", faultContext);
+    if (totals.HasError()) return Result<OrderedCompactionResources>::Failure(totals.Error());
+    resources.BlockTotals = std::move(totals).Value();
+
+    auto indices = CreateUintBufferResources(device, catalogCount, "catalog.visibleIndices", faultContext);
+    if (indices.HasError()) return Result<OrderedCompactionResources>::Failure(indices.Error());
+    resources.VisibleIndices = std::move(indices).Value();
+
+    auto indicesSrv = D3D11ResourceFactory::CreateShaderResourceView(
+        device, resources.VisibleIndices.Buffer.Get(), nullptr, "catalog.visibleIndicesSrv", faultContext);
+    if (indicesSrv.HasError()) return Result<OrderedCompactionResources>::Failure(indicesSrv.Error());
+    resources.VisibleIndicesSrv = std::move(indicesSrv).Value();
+
+    const std::uint32_t initialArgs[4] = {4U, 0U, 0U, 0U};
+    D3D11_BUFFER_DESC indirectDesc{};
+    indirectDesc.ByteWidth = sizeof(initialArgs);
+    indirectDesc.Usage = D3D11_USAGE_DEFAULT;
+    indirectDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    indirectDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS | D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
+    D3D11_SUBRESOURCE_DATA indirectData{};
+    indirectData.pSysMem = initialArgs;
+    auto indirect = D3D11ResourceFactory::CreateBuffer(
+        device, indirectDesc, &indirectData, "catalog.indirectArgs", faultContext);
+    if (indirect.HasError()) return Result<OrderedCompactionResources>::Failure(indirect.Error());
+    resources.IndirectArgs.Buffer = std::move(indirect).Value();
+
+    D3D11_UNORDERED_ACCESS_VIEW_DESC indirectUavDesc{};
+    indirectUavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+    indirectUavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    indirectUavDesc.Buffer.NumElements = 4U;
+    indirectUavDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+    auto indirectUav = D3D11ResourceFactory::CreateUnorderedAccessView(
+        device, resources.IndirectArgs.Buffer.Get(), &indirectUavDesc, "catalog.indirectArgsUav", faultContext);
+    if (indirectUav.HasError()) return Result<OrderedCompactionResources>::Failure(indirectUav.Error());
+    resources.IndirectArgs.Uav = std::move(indirectUav).Value();
+
+    return Result<OrderedCompactionResources>::Success(std::move(resources));
 }
 
 Result<None> MakeInvalidSettingsResult(const char* field, const char* message)
@@ -354,6 +463,9 @@ struct D3D11Renderer::Impl
     ComPtr<ID3D11Buffer> StarSplatCB;
     ComPtr<ID3D11VertexShader> StarSplatVS;
     ComPtr<ID3D11PixelShader> StarSplatPS;
+    ComPtr<ID3D11ComputeShader> StarVisibilityCS;
+    ComPtr<ID3D11ComputeShader> StarBlockScanCS;
+    ComPtr<ID3D11ComputeShader> StarScatterCS;
     ComPtr<ID3D11BlendState> CompositeBlend;
     ComPtr<ID3D11Buffer> CompositeCB;
     ComPtr<ID3D11VertexShader> FullscreenVS;
@@ -371,6 +483,7 @@ struct D3D11Renderer::Impl
     std::uint32_t AllocatedHdrHeight = 0;
     ComPtr<ID3D11Buffer> CatalogBuffer;
     ComPtr<ID3D11ShaderResourceView> CatalogSrv;
+    OrderedCompactionResources Compaction;
     Catalog StoredCatalog;
     EulerDegrees CatalogRotation{};
     std::uint32_t CatalogCount = 0;
@@ -598,6 +711,25 @@ Result<std::unique_ptr<D3D11Renderer>> D3D11Renderer::CreateInternal(
         }
         impl->StarSplatPS = std::move(psResult).Value();
 
+        const unsigned char* computeArrays[3] = {
+            kStarSplatVisibilityShader, kStarSplatScanBlocksShader, kStarSplatScatterShader};
+        const std::size_t computeSizes[3] = {
+            kStarSplatVisibilityShaderSize, kStarSplatScanBlocksShaderSize, kStarSplatScatterShaderSize};
+        const char* computeStages[3] = {
+            "renderer.starVisibilityCS", "renderer.starBlockScanCS", "renderer.starScatterCS"};
+        ComPtr<ID3D11ComputeShader>* computeTargets[3] = {
+            &impl->StarVisibilityCS, &impl->StarBlockScanCS, &impl->StarScatterCS};
+        for (int i = 0; i < 3; ++i)
+        {
+            auto computeResult = D3D11ResourceFactory::CreateComputeShader(
+                device, computeArrays[i], computeSizes[i], computeStages[i], faultContext);
+            if (computeResult.HasError())
+            {
+                return Result<std::unique_ptr<D3D11Renderer>>::Failure(computeResult.Error());
+            }
+            *computeTargets[i] = std::move(computeResult).Value();
+        }
+
         D3D11_BLEND_DESC compositeBlendDesc{};
         compositeBlendDesc.AlphaToCoverageEnable = FALSE;
         compositeBlendDesc.IndependentBlendEnable = FALSE;
@@ -741,6 +873,7 @@ Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
 
         ComPtr<ID3D11Buffer> newBuffer;
         ComPtr<ID3D11ShaderResourceView> newSrv;
+        OrderedCompactionResources newCompaction;
         if (count > 0)
         {
             std::vector<GpuStarData> gpuStars(count);
@@ -783,10 +916,19 @@ Result<None> D3D11Renderer::SetCatalog(const Catalog& catalog)
                 return trackResult(Result<None>::Failure(srvResult.Error()));
             }
             newSrv = std::move(srvResult).Value();
+
+            auto compactionResult = CreateOrderedCompactionResources(
+                Impl_->Device, static_cast<std::uint32_t>(count), Impl_->FaultContext);
+            if (compactionResult.HasError())
+            {
+                return trackResult(Result<None>::Failure(compactionResult.Error()));
+            }
+            newCompaction = std::move(compactionResult).Value();
         }
 
         Impl_->CatalogBuffer = std::move(newBuffer);
         Impl_->CatalogSrv = std::move(newSrv);
+        Impl_->Compaction = std::move(newCompaction);
         Impl_->StoredCatalog = std::move(candidateCatalog);
         Impl_->CatalogRotation = candidateRotation;
         Impl_->CatalogCount = static_cast<std::uint32_t>(count);
@@ -1045,10 +1187,38 @@ Result<None> D3D11Renderer::Render(
     Impl_->Context->VSSetShader(Impl_->StarSplatVS.Get(), nullptr, 0);
     Impl_->Context->PSSetShader(Impl_->StarSplatPS.Get(), nullptr, 0);
     ID3D11Buffer* starCb = Impl_->StarSplatCB.Get();
-    Impl_->Context->VSSetConstantBuffers(0, 1, &starCb);
     ID3D11ShaderResourceView* catalogSrv = Impl_->CatalogSrv.Get();
-    Impl_->Context->VSSetShaderResources(0, 1, &catalogSrv);
-    Impl_->Context->DrawInstanced(4, Impl_->CatalogCount, 0, 0);
+    if (Impl_->CatalogCount > 0)
+    {
+        Impl_->Context->CSSetConstantBuffers(0, 1, &starCb);
+        Impl_->Context->CSSetShaderResources(0, 1, &catalogSrv);
+        ID3D11UnorderedAccessView* compactionUavs[5] = {
+            Impl_->Compaction.Visibility.Uav.Get(),
+            Impl_->Compaction.LocalPrefixes.Uav.Get(),
+            Impl_->Compaction.BlockTotals.Uav.Get(),
+            Impl_->Compaction.VisibleIndices.Uav.Get(),
+            Impl_->Compaction.IndirectArgs.Uav.Get()};
+        Impl_->Context->CSSetUnorderedAccessViews(0, 5, compactionUavs, nullptr);
+
+        const std::uint32_t blockCount = Impl_->CatalogCount / 256U + (Impl_->CatalogCount % 256U != 0U ? 1U : 0U);
+        Impl_->Context->CSSetShader(Impl_->StarVisibilityCS.Get(), nullptr, 0);
+        Impl_->Context->Dispatch(blockCount, 1, 1);
+        Impl_->Context->CSSetShader(Impl_->StarBlockScanCS.Get(), nullptr, 0);
+        Impl_->Context->Dispatch(1, 1, 1);
+        Impl_->Context->CSSetShader(Impl_->StarScatterCS.Get(), nullptr, 0);
+        Impl_->Context->Dispatch(blockCount, 1, 1);
+
+        ID3D11UnorderedAccessView* nullCompactionUavs[5] = {};
+        Impl_->Context->CSSetUnorderedAccessViews(0, 5, nullCompactionUavs, nullptr);
+    }
+
+    Impl_->Context->VSSetConstantBuffers(0, 1, &starCb);
+    ID3D11ShaderResourceView* starSrvs[2] = {catalogSrv, Impl_->Compaction.VisibleIndicesSrv.Get()};
+    Impl_->Context->VSSetShaderResources(0, 2, starSrvs);
+    if (Impl_->CatalogCount > 0)
+    {
+        Impl_->Context->DrawInstancedIndirect(Impl_->Compaction.IndirectArgs.Buffer.Get(), 0);
+    }
     if (!Impl_->SuppressTiming)
     {
         Impl_->GpuTimer.EndPass(RenderPass::StarSplat);

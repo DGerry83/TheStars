@@ -66,7 +66,7 @@ StarSplatVarying main(uint vertexID : SV_VertexID, uint instanceID : SV_Instance
         return CulledVertexOutput();
     }
 
-    const StarData star = StarCatalog[instanceID];
+    const StarData star = StarCatalog[VisibleStarIndices[instanceID]];
     if (!all(isfinite(star.Direction)) || !isfinite(star.ApparentMagnitude) || !all(isfinite(star.Color)))
     {
         return CulledVertexOutput();

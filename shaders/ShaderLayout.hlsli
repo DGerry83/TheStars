@@ -100,6 +100,7 @@ SamplerState linearSampler : register(s0);
 #else
 
 StructuredBuffer<StarData> StarCatalog : register(t0);
+StructuredBuffer<uint> VisibleStarIndices : register(t1);
 
 // StarSplatConstants (register b0, total size 96 bytes, six 16-byte registers; 12 variables):
 // Explicit packoffset prevents HLSL scalar gap backfilling into float3 tails.

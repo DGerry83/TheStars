@@ -882,7 +882,7 @@ void RunRendererCreateFaultTests(ID3D11Device* device, ID3D11DeviceContext* cont
         baseR.Value().reset();
     }
     CheckRow(totalFactoryCalls > 0U, "un-faulted Create factory call ordinal count positive");
-    CheckRow(totalFactoryCalls == 18U, "folded SoftHdr Create uses exactly 18 factory calls (19 minus SoftUpscalePS)");
+    CheckRow(totalFactoryCalls == 21U, "ordered compaction Create uses exactly 21 factory calls");
     CheckRow(DeviceRefCount(device) == deviceRefBaseline, "baseline un-faulted Create/destroy returns device ref baseline");
 
     for (const bool after : {false, true})
@@ -1250,7 +1250,7 @@ void RunPostCreateFaultTests(ID3D11Device* device, ID3D11DeviceContext* context,
         std::string firstBadS01;
         for (const bool after : {false, true})
         {
-            for (std::uint32_t k = 1; k <= 2; ++k)
+            for (std::uint32_t k = 1; k <= 13; ++k)
             {
                 D3D11FaultContext fc;
                 fc.FactoryFailOnCall = k;
@@ -1286,7 +1286,7 @@ void RunPostCreateFaultTests(ID3D11Device* device, ID3D11DeviceContext* context,
         Testing::SetResourceFaultContextForTesting(r.get(), nullptr);
         r.reset();
         CheckRow(bad == 0 && allPixelsPreserved == 1, "S01 SetCatalog non-removal faults preserve prior catalog/refs/stats");
-        EndRow("cases=4 badCases=" + std::to_string(bad) + " priorCatalogPixelsIdenticalAll=" + std::to_string(allPixelsPreserved)
+        EndRow("cases=26 badCases=" + std::to_string(bad) + " priorCatalogPixelsIdenticalAll=" + std::to_string(allPixelsPreserved)
                + " firstBad=" + firstBadS01);
         (void)emptyCatalog;
     }

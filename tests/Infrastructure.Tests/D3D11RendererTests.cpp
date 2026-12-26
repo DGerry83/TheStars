@@ -2507,6 +2507,42 @@ int main()
         renderer->Render(defaultCam, settings, target);
     }
 
+    // Ordered compaction spans partial and full 256-thread workgroups with deterministic overlapping output.
+    {
+        const std::array<std::uint32_t, 10> counts = {1U, 63U, 64U, 65U, 255U, 256U, 257U, 511U, 512U, 513U};
+        for (const std::uint32_t count : counts)
+        {
+            std::vector<StarRecord> orderedStars;
+            orderedStars.reserve(count);
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                const bool visible = i % 3U != 1U;
+                orderedStars.push_back(MakeStar(i + 1U,
+                    visible ? Vector3{0.0F, 0.0F, 1.0F} : Vector3{0.0F, 0.0F, -1.0F},
+                    static_cast<float>(i % 7U) * 0.25F,
+                    Color3{0.8F, 0.6F, 0.4F}));
+            }
+            const Catalog orderedCatalog = MakeCatalog(orderedStars);
+            Check(renderer->SetCatalog(orderedCatalog).HasValue(), "ordered compaction workgroup-boundary SetCatalog");
+            ClearTarget(context.Get(), rt, bg);
+            Check(renderer->Render(defaultCam, settings, target).HasValue(), "ordered compaction boundary render A");
+            ReadTargetPixels(context.Get(), rt, pixels);
+            const std::uint64_t actualVisible = renderer->GetStatistics().VisibleStarCount;
+            const std::uint64_t expectedVisible = count - (count + 1U) / 3U;
+            if (actualVisible != expectedVisible)
+            {
+                std::cerr << "ordered boundary count=" << count << " actualVisible=" << actualVisible
+                          << " expectedVisible=" << expectedVisible << '\n';
+            }
+            Check(actualVisible == expectedVisible,
+                "ordered compaction boundary visible count matches alternating source pattern");
+            ClearTarget(context.Get(), rt, bg);
+            Check(renderer->Render(defaultCam, settings, target).HasValue(), "ordered compaction boundary render B");
+            ReadTargetPixels(context.Get(), rt, pixels2);
+            Check(pixels == pixels2, "ordered compaction overlapping output is bit-identical across workgroup boundary");
+        }
+    }
+
     // State poisoning and exact restoration on success and early errors.
     {
         PoisonResources poison;

@@ -339,6 +339,24 @@ Result<ComPtr<ID3D11PixelShader>> D3D11ResourceFactory::CreatePixelShader(
         faultContext);
 }
 
+Result<ComPtr<ID3D11ComputeShader>> D3D11ResourceFactory::CreateComputeShader(
+    ID3D11Device* device,
+    const void* bytecode,
+    std::size_t bytecodeSize,
+    const char* stageName,
+    D3D11FaultContext* faultContext)
+{
+    if (device == nullptr || bytecode == nullptr || bytecodeSize == 0)
+    {
+        return Result<ComPtr<ID3D11ComputeShader>>::Failure(MakeInvalidInputError(
+            stageName, "CreateComputeShader requires non-null device and non-empty bytecode"));
+    }
+    return FinishCreation<ID3D11ComputeShader>(
+        [&](ID3D11ComputeShader** out) { return device->CreateComputeShader(bytecode, bytecodeSize, nullptr, out); },
+        stageName,
+        faultContext);
+}
+
 Result<ComPtr<ID3D11InputLayout>> D3D11ResourceFactory::CreateInputLayout(
     ID3D11Device* device,
     const void* shaderBytecode,
