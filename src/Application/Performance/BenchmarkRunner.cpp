@@ -56,14 +56,23 @@ bool IsValidNonNegativeFinite(double value) noexcept
     return std::isfinite(value) && value >= 0.0;
 }
 
-bool ExpectedPassActive(BloomMode bloom, std::size_t passIndex) noexcept
+bool ExpectedPassActive(BloomMode bloom, float bloomIntensity, std::size_t passIndex) noexcept
 {
     if (bloom == BloomMode::Classic)
     {
         return passIndex == static_cast<std::size_t>(RenderPass::StarSplat)
             || passIndex == static_cast<std::size_t>(RenderPass::Composite);
     }
-    return passIndex < kPassCount && passIndex != static_cast<std::size_t>(RenderPass::Upscale);
+    if (passIndex >= kPassCount || passIndex == static_cast<std::size_t>(RenderPass::Upscale))
+    {
+        return false;
+    }
+    if (passIndex == static_cast<std::size_t>(RenderPass::StarSplat)
+        || passIndex == static_cast<std::size_t>(RenderPass::Composite))
+    {
+        return true;
+    }
+    return bloomIntensity != 0.0F;
 }
 
 Error MakeScenarioError(const BenchmarkScenario& scenario, const std::string& stage, const Error& cause)
@@ -156,8 +165,9 @@ Result<BenchmarkReport> BenchmarkRunner::Run(
     report.Measurement.PassSampleDefinition =
         "Per-pass samples collected only from accepted unique valid GPU total cohorts where PassGpuTimeValid[p] is true; "
         "pass Valid requires ExpectedActive and count == accepted GPU total count. Classic expects StarSplat and Composite; "
-        "SoftHdr expects StarSplat, BloomPrefilter, HorizontalBlur, VerticalBlur, and Composite (Upscale folded into Composite "
-        "and expected inactive with zero samples).";
+        "SoftHdr with BloomIntensity > 0 expects StarSplat, BloomPrefilter, HorizontalBlur, VerticalBlur, and Composite; "
+        "SoftHdr with BloomIntensity == 0 skips bloom passes and expects only StarSplat and Composite (Upscale folded into Composite "
+        "and always expected inactive with zero samples, as are skipped bloom passes).";
     report.Measurement.CpuGenerationDefinition =
         "Procedural CPU generation time measured once per immutable catalog via SystemClock around synchronous "
         "ProceduralCatalogGenerator::Generate(recipe) on calling thread (not presenter submission-to-drain latency); "
@@ -374,7 +384,7 @@ Result<BenchmarkReport> BenchmarkRunner::Run(
 
         for (std::size_t p = 0; p < kPassCount; ++p)
         {
-            res.PassGpu[p].ExpectedActive = ExpectedPassActive(scenario.Bloom, p);
+            res.PassGpu[p].ExpectedActive = ExpectedPassActive(scenario.Bloom, scenario.Settings.BloomIntensity, p);
             res.PassGpu[p].Stats = ComputeSummary(res.PassGpuSamplesMs[p]);
             res.PassGpu[p].Valid = res.PassGpu[p].ExpectedActive
                 && res.PassGpu[p].Stats.Valid

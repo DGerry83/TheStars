@@ -119,7 +119,10 @@ def check_report_dir(out_dir, expected_scenarios, expected_frames, expected_ref_
 
         assert len(s["passGpu"]) == 6 and len(samples["passGpuMs"]) == 6
         for p in range(6):
-            pass_expected_active = (p != 4) if s["bloomMode"] == "SoftHdr" else (p in (0, 5))
+            if s["bloomMode"] == "SoftHdr":
+                pass_expected_active = (p in (0, 5)) or (p in (1, 2, 3) and s["renderSettings"]["bloomIntensity"] != 0.0)
+            else:
+                pass_expected_active = p in (0, 5)
             pj = s["passGpu"][p]
             assert pj["index"] == p and pj["expectedActive"] is pass_expected_active, f"{s['id']} pass {p} expectedActive"
             arr = samples["passGpuMs"][p]
@@ -298,6 +301,14 @@ def check_custom_and_pixels(root, env, work):
         ["--custom", "--sizes", "Angular", "--output-dir", str(bad_out)],
         ["--custom", "--sizes", "legacy,legacy", "--output-dir", str(bad_out)],
         ["--custom", "--capture-dir", "", "--output-dir", str(bad_out)],
+        ["--full", "--bloom-intensity", "0", "--output-dir", str(bad_out)],
+        ["--smoke", "--bloom-intensity", "0.5", "--output-dir", str(bad_out)],
+        ["--custom", "--bloom-intensity", "-0.1", "--output-dir", str(bad_out)],
+        ["--custom", "--bloom-intensity", "2.5", "--output-dir", str(bad_out)],
+        ["--custom", "--bloom-intensity", "nan", "--output-dir", str(bad_out)],
+        ["--custom", "--bloom-intensity", "abc", "--output-dir", str(bad_out)],
+        ["--custom", "--bloom-intensity", "0", "--bloom-intensity", "0", "--output-dir", str(bad_out)],
+        ["--custom", "--bloom-intensity"],
         ["--custom", "--driver", "bogus", "--output-dir", str(bad_out)],
         ["--custom", "--warmup", "-1", "--output-dir", str(bad_out)],
         ["--custom", "--frames", "0", "--output-dir", str(bad_out)],
@@ -452,6 +463,28 @@ def check_custom_and_pixels(root, env, work):
     assert mr_doc["mode"] == "custom" and mr_doc["referenceGrade"] is False and mr_doc["complete"] is True
     assert [(s["width"], s["height"]) for s in mr_doc["scenarios"]] == [(1920, 1080), (2560, 1440), (3840, 2160)]
     assert all(s["id"].endswith("_proc50k_classic_angular") for s in mr_doc["scenarios"])
+
+    # Zero-intensity Soft custom control: bloom passes skipped/inactive with zero samples, StarSplat+Composite active.
+    z_dir = root / "hw_custom_bi0"
+    zr = run_cli(["--custom", "--driver", "hardware", "--resolutions", "320x180", "--catalogs", "proc50k",
+                  "--blooms", "softhdr", "--sizes", "legacy", "--bloom-intensity", "0", "--warmup", "1", "--frames", "4",
+                  "--output-dir", str(z_dir)], env, work, timeout=120)
+    assert zr.returncode == 0 and zr.stderr == "", f"bi0 custom failed: {zr.returncode} {zr.stderr!r}"
+    zdoc = json.loads((z_dir / "benchmark_report.json").read_text(encoding="utf-8"))
+    assert zdoc["complete"] is True and zdoc["referenceGrade"] is False and zdoc["expectedScenarioCount"] == 1
+    zs = zdoc["scenarios"][0]
+    assert zs["id"] == "320x180_proc50k_softhdr_legacy_bi0" and zs["renderSettings"]["bloomIntensity"] == 0.0
+    for p in range(6):
+        act = p in (0, 5)
+        assert zs["passGpu"][p]["expectedActive"] is act and zs["passGpu"][p]["valid"] is act
+        assert zs["passGpu"][p]["sampleCount"] == (4 if act else 0)
+    nzr = run_cli(["--custom", "--driver", "hardware", "--resolutions", "320x180", "--catalogs", "proc50k",
+                   "--blooms", "softhdr", "--sizes", "legacy", "--bloom-intensity", "0.5", "--warmup", "1", "--frames", "4",
+                   "--output-dir", str(root / "hw_custom_bi05")], env, work, timeout=120)
+    assert nzr.returncode == 0 and nzr.stderr == ""
+    nzs = json.loads((root / "hw_custom_bi05" / "benchmark_report.json").read_text(encoding="utf-8"))["scenarios"][0]
+    assert nzs["renderSettings"]["bloomIntensity"] == 0.5
+    assert all(nzs["passGpu"][p]["expectedActive"] is (p != 4) for p in range(6))
 
     # Small WARP custom run with bundled400k and pixel capture.
     warp_c_dir = root / "warp_custom"

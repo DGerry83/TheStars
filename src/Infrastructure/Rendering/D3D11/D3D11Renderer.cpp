@@ -1004,9 +1004,10 @@ Result<None> D3D11Renderer::Render(
         return trackResult(compCbMap);
     }
 
+    const bool softZeroBloom = (settings.Bloom == BloomMode::SoftHdr && settings.BloomIntensity == 0.0F);
     if (!Impl_->SuppressTiming)
     {
-        Impl_->GpuTimer.BeginFrame(settings.Bloom, Impl_->Statistics.FrameSequence + 1);
+        Impl_->GpuTimer.BeginFrame(settings.Bloom, Impl_->Statistics.FrameSequence + 1, softZeroBloom);
     }
     ScopeExitGuard timingAbortGuard([&]()
     {
@@ -1086,109 +1087,122 @@ Result<None> D3D11Renderer::Render(
     }
     else if (settings.Bloom == BloomMode::SoftHdr)
     {
-        const std::uint32_t halfW = Impl_->SoftTempTarget.Texture != nullptr ? Impl_->AllocatedHdrWidth / 2U : 0U;
-        const std::uint32_t halfH = Impl_->AllocatedHdrHeight / 2U;
-        const std::uint32_t hw = (halfW == 0U) ? 1U : halfW;
-        const std::uint32_t hh = (halfH == 0U) ? 1U : halfH;
-        const float halfWf = static_cast<float>(hw);
-        const float halfHf = static_cast<float>(hh);
-        const D3D11_VIEWPORT halfViewport{0.0F, 0.0F, halfWf, halfHf, 0.0F, 1.0F};
-        ID3D11ShaderResourceView* nullSrv = nullptr;
-        ID3D11ShaderResourceView* softTempSrv = Impl_->SoftTempTarget.Srv.Get();
-        ID3D11ShaderResourceView* softBlurSrv = Impl_->SoftBlurTarget.Srv.Get();
+        if (!softZeroBloom)
+        {
+            const std::uint32_t halfW = Impl_->SoftTempTarget.Texture != nullptr ? Impl_->AllocatedHdrWidth / 2U : 0U;
+            const std::uint32_t halfH = Impl_->AllocatedHdrHeight / 2U;
+            const std::uint32_t hw = (halfW == 0U) ? 1U : halfW;
+            const std::uint32_t hh = (halfH == 0U) ? 1U : halfH;
+            const float halfWf = static_cast<float>(hw);
+            const float halfHf = static_cast<float>(hh);
+            const D3D11_VIEWPORT halfViewport{0.0F, 0.0F, halfWf, halfHf, 0.0F, 1.0F};
+            ID3D11ShaderResourceView* nullSrv = nullptr;
+            ID3D11ShaderResourceView* softTempSrv = Impl_->SoftTempTarget.Srv.Get();
+            ID3D11ShaderResourceView* softBlurSrv = Impl_->SoftBlurTarget.Srv.Get();
 
+            Impl_->Context->OMSetDepthStencilState(Impl_->DepthStencil.Get(), 0);
+            Impl_->Context->RSSetState(Impl_->Rasterizer.Get());
+            Impl_->Context->IASetInputLayout(nullptr);
+            Impl_->Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            Impl_->Context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+            Impl_->Context->VSSetConstantBuffers(0, 1, &nullVsCb);
+            Impl_->Context->VSSetShader(Impl_->FullscreenVS.Get(), nullptr, 0);
+            Impl_->Context->PSSetSamplers(0, 1, &linearSampler);
+
+            // Stage 1: Soft prefilter + tent downsample (full HDR -> half SoftTempTarget).
+            SoftPrefilterConstantsData preConstants{};
+            preConstants.SourceSize[0] = targetW;
+            preConstants.SourceSize[1] = targetH;
+            preConstants.InvSourceSize[0] = 1.0F / targetW;
+            preConstants.InvSourceSize[1] = 1.0F / targetH;
+            preConstants.BloomThreshold = settings.BloomThreshold;
+            preConstants.BloomKnee = kSoftBloomKnee;
+            preConstants.OutputSize[0] = halfWf;
+            preConstants.OutputSize[1] = halfHf;
+            preConstants.InvOutputSize[0] = 1.0F / halfWf;
+            preConstants.InvOutputSize[1] = 1.0F / halfHf;
+            auto preMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftPrefilterCB.Get(),
+                &preConstants, sizeof(preConstants), "softPrefilterCB", Impl_->FaultContext);
+            if (preMap.HasError()) return trackResult(preMap);
+
+            Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
+            Impl_->Context->RSSetViewports(1, &halfViewport);
+            ID3D11RenderTargetView* tempRtv = Impl_->SoftTempTarget.Rtv.Get();
+            Impl_->Context->OMSetRenderTargets(1, &tempRtv, nullptr);
+            Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
+            Impl_->Context->PSSetShaderResources(0, 1, &hdrSrv);
+            ID3D11Buffer* preCb = Impl_->SoftPrefilterCB.Get();
+            Impl_->Context->PSSetConstantBuffers(0, 1, &preCb);
+            Impl_->Context->PSSetShader(Impl_->SoftPrefilterPS.Get(), nullptr, 0);
+            if (!Impl_->SuppressTiming)
+            {
+                Impl_->GpuTimer.BeginPass(RenderPass::BloomPrefilter);
+            }
+            Impl_->Context->Draw(3, 0);
+            if (!Impl_->SuppressTiming)
+            {
+                Impl_->GpuTimer.EndPass(RenderPass::BloomPrefilter);
+            }
+
+            // Stage 2: Horizontal blur (half SoftTempTarget -> half SoftBlurTarget).
+            SoftBlurConstantsData blurConstants{};
+            blurConstants.TexelSize[0] = 1.0F / halfWf;
+            blurConstants.TexelSize[1] = 1.0F / halfHf;
+            blurConstants.BloomSpread = (settings.BloomIntensity / 2.0F) * kSoftSpreadScale;
+            blurConstants.Pad = 0.0F;
+            auto blurMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftBlurCB.Get(),
+                &blurConstants, sizeof(blurConstants), "softBlurCB", Impl_->FaultContext);
+            if (blurMap.HasError()) return trackResult(blurMap);
+
+            Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
+            ID3D11RenderTargetView* blurRtv = Impl_->SoftBlurTarget.Rtv.Get();
+            Impl_->Context->OMSetRenderTargets(1, &blurRtv, nullptr);
+            Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
+            Impl_->Context->PSSetShaderResources(0, 1, &softTempSrv);
+            ID3D11Buffer* blurCb = Impl_->SoftBlurCB.Get();
+            Impl_->Context->PSSetConstantBuffers(0, 1, &blurCb);
+            Impl_->Context->PSSetShader(Impl_->SoftBlurXPS.Get(), nullptr, 0);
+            if (!Impl_->SuppressTiming)
+            {
+                Impl_->GpuTimer.BeginPass(RenderPass::HorizontalBlur);
+            }
+            Impl_->Context->Draw(3, 0);
+            if (!Impl_->SuppressTiming)
+            {
+                Impl_->GpuTimer.EndPass(RenderPass::HorizontalBlur);
+            }
+
+            // Stage 3: Vertical blur (half SoftBlurTarget -> half SoftTempTarget; same blur CB values).
+            Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
+            Impl_->Context->OMSetRenderTargets(1, &tempRtv, nullptr);
+            Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
+            Impl_->Context->PSSetShaderResources(0, 1, &softBlurSrv);
+            Impl_->Context->PSSetShader(Impl_->SoftBlurYPS.Get(), nullptr, 0);
+            if (!Impl_->SuppressTiming)
+            {
+                Impl_->GpuTimer.BeginPass(RenderPass::VerticalBlur);
+            }
+            Impl_->Context->Draw(3, 0);
+            if (!Impl_->SuppressTiming)
+            {
+                Impl_->GpuTimer.EndPass(RenderPass::VerticalBlur);
+            }
+        }
+
+        // Composite: Soft composite full HDR (t0) + bloom SRV (t1). When bloom skipped (BloomIntensity == 0)
+        // bind finite hdrSrv at t1 so BloomTexture * BloomIntensity (0.0f) is exact 0 without sampling stale or
+        // never-written SoftTempTarget; output transforms and preview factors still run in SoftComposite.
+        ID3D11ShaderResourceView* softTempSrv = Impl_->SoftTempTarget.Srv.Get();
         Impl_->Context->OMSetDepthStencilState(Impl_->DepthStencil.Get(), 0);
         Impl_->Context->RSSetState(Impl_->Rasterizer.Get());
         Impl_->Context->IASetInputLayout(nullptr);
         Impl_->Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        Impl_->Context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
         Impl_->Context->VSSetConstantBuffers(0, 1, &nullVsCb);
         Impl_->Context->VSSetShader(Impl_->FullscreenVS.Get(), nullptr, 0);
         Impl_->Context->PSSetSamplers(0, 1, &linearSampler);
-
-        // Stage 1: Soft prefilter + tent downsample (full HDR -> half SoftTempTarget).
-        SoftPrefilterConstantsData preConstants{};
-        preConstants.SourceSize[0] = targetW;
-        preConstants.SourceSize[1] = targetH;
-        preConstants.InvSourceSize[0] = 1.0F / targetW;
-        preConstants.InvSourceSize[1] = 1.0F / targetH;
-        preConstants.BloomThreshold = settings.BloomThreshold;
-        preConstants.BloomKnee = kSoftBloomKnee;
-        preConstants.OutputSize[0] = halfWf;
-        preConstants.OutputSize[1] = halfHf;
-        preConstants.InvOutputSize[0] = 1.0F / halfWf;
-        preConstants.InvOutputSize[1] = 1.0F / halfHf;
-        auto preMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftPrefilterCB.Get(),
-            &preConstants, sizeof(preConstants), "softPrefilterCB", Impl_->FaultContext);
-        if (preMap.HasError()) return trackResult(preMap);
-
-        Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
-        Impl_->Context->RSSetViewports(1, &halfViewport);
-        ID3D11RenderTargetView* tempRtv = Impl_->SoftTempTarget.Rtv.Get();
-        Impl_->Context->OMSetRenderTargets(1, &tempRtv, nullptr);
-        Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
-        Impl_->Context->PSSetShaderResources(0, 1, &hdrSrv);
-        ID3D11Buffer* preCb = Impl_->SoftPrefilterCB.Get();
-        Impl_->Context->PSSetConstantBuffers(0, 1, &preCb);
-        Impl_->Context->PSSetShader(Impl_->SoftPrefilterPS.Get(), nullptr, 0);
-        if (!Impl_->SuppressTiming)
-        {
-            Impl_->GpuTimer.BeginPass(RenderPass::BloomPrefilter);
-        }
-        Impl_->Context->Draw(3, 0);
-        if (!Impl_->SuppressTiming)
-        {
-            Impl_->GpuTimer.EndPass(RenderPass::BloomPrefilter);
-        }
-
-        // Stage 2: Horizontal blur (half SoftTempTarget -> half SoftBlurTarget).
-        SoftBlurConstantsData blurConstants{};
-        blurConstants.TexelSize[0] = 1.0F / halfWf;
-        blurConstants.TexelSize[1] = 1.0F / halfHf;
-        blurConstants.BloomSpread = (settings.BloomIntensity / 2.0F) * kSoftSpreadScale;
-        blurConstants.Pad = 0.0F;
-        auto blurMap = UploadConstantBuffer(Impl_->Context, Impl_->SoftBlurCB.Get(),
-            &blurConstants, sizeof(blurConstants), "softBlurCB", Impl_->FaultContext);
-        if (blurMap.HasError()) return trackResult(blurMap);
-
-        Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
-        ID3D11RenderTargetView* blurRtv = Impl_->SoftBlurTarget.Rtv.Get();
-        Impl_->Context->OMSetRenderTargets(1, &blurRtv, nullptr);
-        Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
-        Impl_->Context->PSSetShaderResources(0, 1, &softTempSrv);
-        ID3D11Buffer* blurCb = Impl_->SoftBlurCB.Get();
-        Impl_->Context->PSSetConstantBuffers(0, 1, &blurCb);
-        Impl_->Context->PSSetShader(Impl_->SoftBlurXPS.Get(), nullptr, 0);
-        if (!Impl_->SuppressTiming)
-        {
-            Impl_->GpuTimer.BeginPass(RenderPass::HorizontalBlur);
-        }
-        Impl_->Context->Draw(3, 0);
-        if (!Impl_->SuppressTiming)
-        {
-            Impl_->GpuTimer.EndPass(RenderPass::HorizontalBlur);
-        }
-
-        // Stage 3: Vertical blur (half SoftBlurTarget -> half SoftTempTarget; same blur CB values).
-        Impl_->Context->PSSetShaderResources(0, 1, &nullSrv);
-        Impl_->Context->OMSetRenderTargets(1, &tempRtv, nullptr);
-        Impl_->Context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFU);
-        Impl_->Context->PSSetShaderResources(0, 1, &softBlurSrv);
-        Impl_->Context->PSSetShader(Impl_->SoftBlurYPS.Get(), nullptr, 0);
-        if (!Impl_->SuppressTiming)
-        {
-            Impl_->GpuTimer.BeginPass(RenderPass::VerticalBlur);
-        }
-        Impl_->Context->Draw(3, 0);
-        if (!Impl_->SuppressTiming)
-        {
-            Impl_->GpuTimer.EndPass(RenderPass::VerticalBlur);
-        }
-
-        // Stage 4: Soft composite full HDR (t0) + half-res blurred bloom (t1, Upscale folded via same UV/sampler).
         Impl_->Context->RSSetViewports(1, &viewport);
         Impl_->Context->OMSetRenderTargets(1, &callerRtv, nullptr);
-        ID3D11ShaderResourceView* softCompositeSrvs[2] = {hdrSrv, softTempSrv};
+        ID3D11ShaderResourceView* softCompositeSrvs[2] = {hdrSrv, softZeroBloom ? hdrSrv : softTempSrv};
         Impl_->Context->PSSetShaderResources(0, 2, softCompositeSrvs);
         Impl_->Context->PSSetConstantBuffers(0, 1, &compCb);
         Impl_->Context->OMSetBlendState(Impl_->CompositeBlend.Get(), blendFactor, 0xFFFFFFFFU);

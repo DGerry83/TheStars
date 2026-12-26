@@ -73,7 +73,9 @@ public:
     // Samples monotonic clock once, polls prior pending ring slots nonblockingly
     // (D3D11_ASYNC_GETDATA_DONOTFLUSH), and starts a disjoint bracketed frame if enabled,
     // supported, and a free ring slot exists. Issues zero queries when saturated/disabled.
-    void BeginFrame(BloomMode bloomMode, std::uint64_t frameSequence) noexcept;
+    // softZeroBloom=true applies only to SoftHdr with BloomIntensity == 0: active pass mask is
+    // StarSplat + Composite only (bloom passes inactive, invalid/zero in published stats). Default false.
+    void BeginFrame(BloomMode bloomMode, std::uint64_t frameSequence, bool softZeroBloom = false) noexcept;
     void BeginPass(RenderPass pass) noexcept;
     void EndPass(RenderPass pass) noexcept;
     void EndGpuTimestamps() noexcept;
@@ -125,7 +127,7 @@ private:
         std::uint64_t SubmissionIndex = 0;
     };
 
-    static std::uint32_t ActiveMaskForMode(BloomMode bloomMode) noexcept;
+    static std::uint32_t ActiveMaskForMode(BloomMode bloomMode, bool softZeroBloom = false) noexcept;
     static std::uint32_t RequiredMaskForActiveMask(std::uint32_t activeMask) noexcept;
     static bool IsRemovalHResult(HRESULT hr) noexcept;
 

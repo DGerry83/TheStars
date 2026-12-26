@@ -58,7 +58,8 @@ public:
     // HDR and bloom intermediate targets on ResizeTarget only); SetCatalog validates/uploads
     // explicitly (empty catalog supported; Render before SetCatalog draws zero stars).
     // Supports BloomMode::Classic (incl. BloomIntensity == 0) and BloomMode::SoftHdr
-    // (half-res prefilter/blur bloom sampled directly in SoftComposite; Upscale folded), ToneMapping Off/ACES,
+    // (half-res prefilter/blur bloom sampled directly in SoftComposite; Upscale folded; BloomIntensity == 0 skips
+    // prefilter/blur passes and uses StarSplat + Composite active pass mask with bloom passes invalid/zero), ToneMapping Off/ACES,
     // and OutputTransform Linear/Srgb independently (Off + Linear preserves linear HDR).
     // ExtinctionPreview/DimmingPreview are manual multipliers 1/(1+strength) at strength > 0.
     // Exposure is applied once into the linear HDR target; Render additively composites onto

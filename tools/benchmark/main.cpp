@@ -48,7 +48,7 @@ using namespace TheStars;
 constexpr const char* kUsageLine =
     "Usage: TheStarsBenchmark (--full | --smoke | --custom) --output-dir <dir> [--driver hardware|warp] "
     "[--warmup N] [--frames N] [--budget-ms N] [--sync-timeout-ms N] [--catalog-dir <dir>] [--capture-dir <dir>] "
-    "[--resolutions <WxH[,WxH...]>] [--catalogs <keys>] [--blooms <modes>] [--sizes <modes>] [--overwrite]";
+    "[--resolutions <WxH[,WxH...]>] [--catalogs <keys>] [--blooms <modes>] [--sizes <modes>] [--bloom-intensity <float>] [--overwrite]";
 constexpr const char* kBundledCatalogFileName = "hyg_v42_tycho2_400k.bin";
 constexpr std::size_t kEventRingSize = 8;
 constexpr int kMaxFramesInFlight = 2;
@@ -70,6 +70,7 @@ struct CliOptions
     bool HasCatalogs = false;
     bool HasBlooms = false;
     bool HasSizes = false;
+    bool HasBloomIntensity = false;
     bool HasCaptureDir = false;
     std::string DriverRequest = "hardware";
     std::string OutputDir;
@@ -78,11 +79,13 @@ struct CliOptions
     std::string CatalogsArg;
     std::string BloomsArg;
     std::string SizesArg;
+    std::string BloomIntensityArg;
     std::string CaptureDir;
     int Warmup = 0;
     int Frames = 0;
     double BudgetMs = 0.0;
     double SyncTimeoutMs = 0.0;
+    float BloomIntensity = 0.5F;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> Resolutions;
     std::vector<std::string> CatalogKeys;
     std::vector<BloomMode> Blooms;
@@ -171,7 +174,7 @@ int ParseCli(int argc, char* argv[], CliOptions& out, bool& handledEarly)
         return 2;
     }
 
-    std::array<bool, 15> seenFlags{};
+    std::array<bool, 16> seenFlags{};
     auto markSeen = [&](int slot, std::string_view flagName) -> bool
     {
         if (seenFlags[static_cast<std::size_t>(slot)])
@@ -329,6 +332,28 @@ int ParseCli(int argc, char* argv[], CliOptions& out, bool& handledEarly)
             out.SizesArg = argv[++i];
             out.HasSizes = true;
         }
+        else if (arg == "--bloom-intensity")
+        {
+            if (!markSeen(15, arg)) return 2;
+            if (i + 1 >= argc || argv[i + 1][0] == '\0')
+            {
+                PrintUsageWithError("--bloom-intensity requires a numeric value in [0, 2].");
+                return 2;
+            }
+            const std::string_view text = argv[i + 1];
+            double value = 0.0;
+            const auto res = std::from_chars(text.data(), text.data() + text.size(), value);
+            if (res.ec != std::errc() || res.ptr != text.data() + text.size()
+                || !std::isfinite(value) || value < 0.0 || value > 2.0)
+            {
+                PrintUsageWithError("--bloom-intensity must be a finite number in [0, 2].");
+                return 2;
+            }
+            out.BloomIntensity = static_cast<float>(value);
+            out.BloomIntensityArg = text;
+            out.HasBloomIntensity = true;
+            ++i;
+        }
         else if (arg == "--capture-dir")
         {
             if (!markSeen(14, arg)) return 2;
@@ -374,6 +399,7 @@ int ParseCli(int argc, char* argv[], CliOptions& out, bool& handledEarly)
         else if (out.HasCatalogs) disallowedFlag = "--catalogs";
         else if (out.HasBlooms) disallowedFlag = "--blooms";
         else if (out.HasSizes) disallowedFlag = "--sizes";
+        else if (out.HasBloomIntensity) disallowedFlag = "--bloom-intensity";
         else if (out.HasCaptureDir) disallowedFlag = "--capture-dir";
         if (disallowedFlag != nullptr)
         {
@@ -1243,8 +1269,23 @@ int main(int argc, char* argv[])
             {
                 for (const StarSizeMode sizeMode : sizeModes)
                 {
-                    scenarios.push_back(MakeScenario(entry, res.first, res.second, bloom, sizeMode,
-                                                     cli.Warmup, cli.Frames, cli.Frames));
+                    BenchmarkScenario scenario = MakeScenario(entry, res.first, res.second, bloom, sizeMode,
+                                                             cli.Warmup, cli.Frames, cli.Frames);
+                    if (bloom == BloomMode::SoftHdr && cli.HasBloomIntensity)
+                    {
+                        scenario.Settings.BloomIntensity = cli.BloomIntensity;
+                        std::string tag = cli.BloomIntensityArg;
+                        std::string cleanTag;
+                        for (const char ch : tag)
+                        {
+                            if (ch == '.') cleanTag += 'p';
+                            else if (ch == '-' ) cleanTag += 'm';
+                            else if (ch != '+') cleanTag += ch;
+                        }
+                        scenario.Id += "_bi" + cleanTag;
+                        scenario.Label += " BloomIntensity=" + cli.BloomIntensityArg;
+                    }
+                    scenarios.push_back(std::move(scenario));
                 }
             }
         }

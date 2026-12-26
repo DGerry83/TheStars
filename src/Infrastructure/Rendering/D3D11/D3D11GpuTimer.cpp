@@ -55,9 +55,9 @@ double D3D11GpuTimer::RealBackend::NowMonotonicMs() noexcept
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-std::uint32_t D3D11GpuTimer::ActiveMaskForMode(BloomMode bloomMode) noexcept
+std::uint32_t D3D11GpuTimer::ActiveMaskForMode(BloomMode bloomMode, bool softZeroBloom) noexcept
 {
-    if (bloomMode == BloomMode::Classic)
+    if (bloomMode == BloomMode::Classic || (bloomMode == BloomMode::SoftHdr && softZeroBloom))
     {
         return (1u << static_cast<std::uint32_t>(RenderPass::StarSplat))
             | (1u << static_cast<std::uint32_t>(RenderPass::Composite));
@@ -423,7 +423,7 @@ void D3D11GpuTimer::PollPending() noexcept
     }
 }
 
-void D3D11GpuTimer::BeginFrame(BloomMode bloomMode, std::uint64_t frameSequence) noexcept
+void D3D11GpuTimer::BeginFrame(BloomMode bloomMode, std::uint64_t frameSequence, bool softZeroBloom) noexcept
 {
     if (ActiveSlot_ != kNoActiveSlot)
     {
@@ -460,7 +460,7 @@ void D3D11GpuTimer::BeginFrame(BloomMode bloomMode, std::uint64_t frameSequence)
     ActiveSlot_ = chosen;
     Slot& slot = Slots_[chosen];
     slot.SubmissionIndex = ++SubmissionCounter_;
-    slot.ActivePassMask = ActiveMaskForMode(bloomMode);
+    slot.ActivePassMask = ActiveMaskForMode(bloomMode, softZeroBloom);
     slot.FrameSequence = frameSequence;
     slot.IssuedTimestampMask = 0;
 

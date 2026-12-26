@@ -446,6 +446,44 @@ void TestExactClockMathAndSummary()
         }
     }
 
+    {
+        ScriptedClock clockZ;
+        clockZ.ScriptMs = {100.0, 102.0, 105.0, 110.0, 111.0, 114.5, 124.0, 125.0, 126.0, 130.0};
+        ScriptedStatsSource statsZ;
+        for (int i = 0; i < 64; ++i)
+        {
+            RenderStatistics s = StatsFactory::MakeGpuStats(50 + i, 50 + i, true, 3.0, BloomMode::SoftHdr);
+            for (std::size_t p = 0; p < kRenderPassCount; ++p)
+            {
+                const bool active = (p == 0 || p == 5);
+                s.PassGpuTimeValid[p] = active;
+                s.PassGpuTimeMs[p] = active ? s.PassGpuTimeMs[p] : 0.0;
+            }
+            statsZ.Queue.push_back(s);
+        }
+        BenchmarkScenario zScenario = MakeScenario(2, 3, 3);
+        zScenario.Bloom = BloomMode::SoftHdr;
+        zScenario.Settings.Bloom = BloomMode::SoftHdr;
+        zScenario.Settings.BloomIntensity = 0.0F;
+        FakeRunContext ctxZ;
+        BenchmarkRunner runnerZ(clockZ, statsZ);
+        const auto runZ = runnerZ.Run({zScenario}, BenchmarkRunOptions{}, MakeCallbacks(ctxZ), MakeMetadata());
+        Check(runZ.HasValue() && runZ.Value().Scenarios[0].Complete, "zero-intensity Soft benchmark scenario completes");
+        if (runZ.HasValue())
+        {
+            const auto& zr = runZ.Value().Scenarios[0];
+            bool maskOk = zr.GpuTotalMs.Count > 0;
+            for (std::size_t p = 0; p < kRenderPassCount; ++p)
+            {
+                const bool expActive = (p == 0 || p == 5);
+                if (zr.PassGpu[p].ExpectedActive != expActive || zr.PassGpu[p].Valid != expActive) maskOk = false;
+                if (expActive && zr.PassGpu[p].Stats.Count != zr.GpuTotalMs.Count) maskOk = false;
+                if (!expActive && (zr.PassGpu[p].Stats.Count != 0 || !zr.PassGpuSamplesMs[p].empty())) maskOk = false;
+            }
+            Check(maskOk, "zero-intensity Soft BenchmarkRunner expects only StarSplat+Composite with zero bloom samples");
+        }
+    }
+
     // Even-count median vs mean distinct: values [1,2,4,97] -> median 3, mean 26.
     ScriptedClock clock2;
     clock2.AutoStepMs = 2.0;

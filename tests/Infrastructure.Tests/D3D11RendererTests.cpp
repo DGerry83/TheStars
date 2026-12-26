@@ -1628,6 +1628,94 @@ void TestRealCatalogsAt1080p(ID3D11Device* device, ID3D11DeviceContext* context)
 }
 }
 
+void TestSoftZeroBloomFastPath(ID3D11Device* device, ID3D11DeviceContext* context)
+{
+    auto rr = D3D11Renderer::Create(device, context);
+    Check(rr.HasValue(), "E7 zero-bloom renderer created");
+    if (!rr.HasValue()) return;
+    auto& renderer = rr.Value();
+    Check(renderer->ResizeTarget(256, 256).HasValue(), "E7 resize 256x256");
+    RenderTargetFixture rt;
+    Check(CreateRenderTargetFixture(device, 256, 256, rt), "E7 256x256 target fixture");
+    const RenderTarget target{rt.Rtv.Get(), 256, 256};
+    const float bg[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+
+    RenderSettings s0{};
+    s0.Exposure = 0.0F;
+    s0.LegacyPixelSigma = 2.0F;
+    s0.Bloom = BloomMode::SoftHdr;
+    s0.BloomIntensity = 0.0F;
+    s0.Tonemapping = ToneMapping::Off;
+    s0.Output = OutputTransform::Linear;
+    RenderSettings classic0 = s0;
+    classic0.Bloom = BloomMode::Classic;
+    RenderSettings s05 = s0;
+    s05.BloomIntensity = 0.5F;
+
+    const Vector3 d2 = NormalizedVec(0.15F, 0.05F, 0.987F);
+    const Catalog cat = MakeCatalog({
+        MakeStar(10, Vector3{0.0F, 0.0F, 1.0F}, -2.0F, Color3{1.0F, 0.95F, 0.9F}),
+        MakeStar(11, d2, 0.5F, Color3{0.8F, 0.9F, 1.0F})});
+    Check(renderer->SetCatalog(cat).HasValue(), "E7 catalog set");
+
+    auto renderInto = [&](const RenderSettings& s, std::vector<float>& out) -> bool
+    {
+        ClearTarget(context, rt, bg);
+        return renderer->Render(Camera{}, s, target).HasValue() && ReadTargetPixels(context, rt, out);
+    };
+
+    auto maxDiffRgb = [](const std::vector<float>& a, const std::vector<float>& b) -> double
+    {
+        double m = 0.0;
+        for (std::size_t i = 0; i < a.size(); i += 4)
+            for (int c = 0; c < 3; ++c)
+            {
+                const double d = static_cast<double>(std::fabs(a[i + c] - b[i + c]));
+                if (d > m) m = d;
+            }
+        return m;
+    };
+
+    std::vector<float> freshI0, classicI0;
+    Check(renderInto(s0, freshI0), "E7 fresh zero-Soft render (bloom targets never written)");
+    Check(renderInto(classic0, classicI0), "E7 Classic star-only render");
+    const double freshVsClassicDiff = maxDiffRgb(freshI0, classicI0);
+    std::cout << "E7FreshZeroSoftVsClassicMaxDiff=" << freshVsClassicDiff << '\n';
+    Check(freshVsClassicDiff < 0.002, "E7 fresh zero-Soft matches Classic star-only contract");
+
+    std::vector<float> bloomWarmA, bloomWarmB, afterBloomI0, steadyI0;
+    Check(renderInto(s05, bloomWarmA) && renderInto(s05, bloomWarmB), "E7 nonzero bloom warmup renders");
+    Check(renderInto(s0, afterBloomI0), "E7 zero-Soft immediately after nonzero bloom");
+    Check(renderInto(s0, steadyI0), "E7 second zero-Soft steady render");
+    Check(!afterBloomI0.empty() && afterBloomI0 == freshI0 && afterBloomI0 == steadyI0,
+          "E7 zero-Soft after nonzero bloom bit-identical to fresh and steady zero-Soft (no stale bloom leak)");
+
+    RenderSettings prev0 = s0;
+    prev0.Tonemapping = ToneMapping::ACES;
+    prev0.Output = OutputTransform::Srgb;
+    prev0.ExtinctionPreview = 0.4F;
+    prev0.DimmingPreview = 0.3F;
+    RenderSettings prev05 = prev0;
+    prev05.BloomIntensity = 0.5F;
+    RenderSettings prevClassic = prev0;
+    prevClassic.Bloom = BloomMode::Classic;
+    std::vector<float> prevClassicPx, prevAfter, prevSteady, prevWarm;
+    Check(renderInto(prevClassic, prevClassicPx), "E7 ACES/sRGB/preview Classic reference");
+    Check(renderInto(prev05, prevWarm), "E7 ACES/sRGB/preview nonzero bloom");
+    Check(renderInto(prev0, prevAfter), "E7 ACES/sRGB/preview zero-Soft after bloom");
+    Check(renderInto(prev0, prevSteady), "E7 ACES/sRGB/preview zero-Soft steady");
+    Check(prevAfter == prevSteady, "E7 preview/ACES/sRGB zero-Soft bit-identical after bloom vs steady");
+    const double prevClassicDiff = maxDiffRgb(prevAfter, prevClassicPx);
+    std::cout << "E7PreviewZeroSoftVsClassicMaxDiff=" << prevClassicDiff << '\n';
+    Check(prevClassicDiff < 0.002, "E7 preview/ACES/sRGB zero-Soft matches Classic star-only output transforms");
+
+    StateSnapshot stBefore, stAfter;
+    stBefore.Capture(context);
+    Check(renderInto(s0, steadyI0), "E7 state check zero-Soft render");
+    stAfter.Capture(context);
+    Check(StatesMatch(stBefore, stAfter), "E7 zero-Soft fast path restores full caller D3D11 state");
+}
+
 void TestVisibleCountRefreshPolicy(ID3D11Device* device, ID3D11DeviceContext* context)
 {
     const float bg[4] = {0.1F, 0.05F, 0.02F, 0.25F};
@@ -2705,6 +2793,7 @@ int main()
     TestSoftHdrPipeline(device.Get(), context.Get());
     TestRealCatalogsAt1080p(device.Get(), context.Get());
     TestVisibleCountRefreshPolicy(device.Get(), context.Get());
+    TestSoftZeroBloomFastPath(device.Get(), context.Get());
 
     std::cout << "D3D11RendererTests: checks=" << Checks << " failures=" << Failures << '\n';
     if (Failures != 0)

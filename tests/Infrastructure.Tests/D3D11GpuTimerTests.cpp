@@ -1241,7 +1241,7 @@ void RunIntegratedRendererTimerTests(ID3D11Device* device, ID3D11DeviceContext* 
     CheckPixelsEqual(pixelsA, pixelsB,
           "rendered pixel output bit-identical with active fake timing brackets vs normal renderer");
 
-    // SoftHdr 5 active passes (Upscale folded/inactive) + SoftHdr BloomIntensity==0 still 5 active.
+    // SoftHdr 5 active passes for intensity > 0 (Upscale folded/inactive); SoftHdr BloomIntensity==0 fast path has StarSplat + Composite only.
     RenderSettings softSettings = TimingTestSettings(BloomMode::SoftHdr);
     const std::size_t issuedBeforeSoft = fake.IssuedFrameCount;
     const std::uint64_t softIssuedSeq = renderer->GetStatistics().FrameSequence + 1;
@@ -1280,14 +1280,29 @@ void RunIntegratedRendererTimerTests(ID3D11Device* device, ID3D11DeviceContext* 
                             UniformPassStarts(5000000ULL), PassSpansMs(softMs));
     Check(renderer->Render(cam, softZeroBloom, targetA).HasValue(), "Soft BloomIntensity=0 render B polls it");
     const RenderStatistics zeroBloomSnap = renderer->GetStatistics();
-    bool zeroBloomFiveActiveAndUpscaleInactive = true;
+    bool zeroBloomTwoActiveRestInactive = true;
+    for (std::size_t p = 0; p < kRenderPassCount; ++p)
+    {
+        const bool expectedValid = (p == static_cast<std::size_t>(RenderPass::StarSplat)
+            || p == static_cast<std::size_t>(RenderPass::Composite));
+        if (zeroBloomSnap.PassGpuTimeValid[p] != expectedValid) zeroBloomTwoActiveRestInactive = false;
+        if (expectedValid && std::fabs(zeroBloomSnap.PassGpuTimeMs[p] - softMs[p]) > 1e-12) zeroBloomTwoActiveRestInactive = false;
+        if (!expectedValid && zeroBloomSnap.PassGpuTimeMs[p] != 0.0) zeroBloomTwoActiveRestInactive = false;
+    }
+    Check(zeroBloomSnap.GpuTotalTimeValid && zeroBloomTwoActiveRestInactive,
+          "SoftHdr BloomIntensity==0 marks only StarSplat and Composite valid with bloom passes and Upscale invalid/zero");
+
+    Check(renderer->Render(cam, softSettings, targetA).HasValue(), "Soft nonzero render after zero-bloom A");
+    Check(renderer->Render(cam, softSettings, targetA).HasValue(), "Soft nonzero render after zero-bloom B");
+    Check(renderer->Render(cam, softSettings, targetA).HasValue(), "Soft nonzero render after zero-bloom C polls B slot");
+    const RenderStatistics backToFiveSnap = renderer->GetStatistics();
+    bool backToFiveActive = backToFiveSnap.GpuTotalTimeValid;
     for (std::size_t p = 0; p < kRenderPassCount; ++p)
     {
         const bool expectedValid = p != static_cast<std::size_t>(RenderPass::Upscale);
-        if (zeroBloomSnap.PassGpuTimeValid[p] != expectedValid) zeroBloomFiveActiveAndUpscaleInactive = false;
+        if (backToFiveSnap.PassGpuTimeValid[p] != expectedValid) backToFiveActive = false;
     }
-    Check(zeroBloomSnap.GpuTotalTimeValid && zeroBloomFiveActiveAndUpscaleInactive && zeroBloomSnap.PassGpuTimeMs[4] == 0.0,
-          "SoftHdr BloomIntensity==0 marks five remaining active passes valid and folded Upscale inactive/zero");
+    Check(backToFiveActive, "SoftHdr nonzero intensity after zero-bloom restores five active pass timings");
 
     // Simulated pre-pass Render failure (E_FAIL): statistics and timer queries completely untouched.
     {
