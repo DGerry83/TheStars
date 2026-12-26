@@ -76,3 +76,18 @@ CTEST="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonE
 Release verification uses `windows-msvc-release` for the build and test presets. If CMake/CTest are on `PATH`, use `cmake` and `ctest` directly with the same preset names.
 
 The bootstrap scenario is `./build/windows-msvc/Debug/TheStarsGenerator.exe --version`, which must print `TheStars Generator 0.1.0`.
+
+## Verification Scope
+
+Choose verification based on the behavior and files actually changed. Do not use full builds, complete test batteries, or repeated runs as generic process ceremony.
+
+- **Documentation-only edits**: inspect the diff and run only relevant link/content checks. Do not compile or run full CTest suites.
+- **Comment-only edits**: no tests unless they affect generated documentation or another checked artifact.
+- **Package-documentation edits**: run package link/content checks when package files change. Rebuild packages only when an updated artifact is requested or required for the deliverable.
+- **Individual test changes**: run the affected test directly before considering broader coverage.
+- **Localized code changes**: compile and run focused tests first. Broaden verification only for affected shared contracts, public interfaces, cross-configuration behavior, or release requirements.
+- **Full Debug/Release verification**: reserve for code/build changes that genuinely need both configurations, final release acceptance, or an explicit user request.
+- **Repeated runs**: use only for performance measurement, concurrency/race investigation, intermittent failures, or other variance-sensitive behavior.
+- **Nonfunctional follow-up edits**: do not repeat identical checks already valid for the unchanged behavior.
+
+When delegating, include only the verification commands justified by the subagent's scope. Do not instruct agents to run full suites or repeated process loops by default. If broader verification later becomes necessary, explain the specific reason for expanding it.
