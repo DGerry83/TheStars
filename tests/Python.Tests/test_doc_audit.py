@@ -369,6 +369,39 @@ class DocumentationLinkAndTargetAuditTests(unittest.TestCase):
                     slugs = github_heading_slugs(md_path.read_text(encoding="utf-8"))
                     self.assertIn(frag, slugs, f"Broken local anchor #{frag} in {rel_md}")
                     checked_links += 1
+        for rel_md in ("cmake/PackageREADME.md", "CHANGELOG.md"):
+            md_path = REPO_ROOT / rel_md
+            self.assertTrue(md_path.is_file(), f"Missing audited package doc {rel_md}")
+            clean = strip_code_blocks_and_spans(md_path.read_text(encoding="utf-8"))
+            for raw_target in link_re.findall(clean):
+                target = raw_target.strip()
+                if target.startswith("<") and ">" in target:
+                    target = target[1:target.index(">")]
+                else:
+                    target = target.split()[0]
+                if target.startswith("http://"):
+                    self.fail(f"Plain http link in {rel_md}: {target}")
+                if target.startswith("https://") or target.startswith("mailto:"):
+                    continue
+                if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
+                    continue
+                target_no_frag, _, frag = unquote(target).partition("#")
+                if rel_md == "cmake/PackageREADME.md":
+                    for forbidden_piece in (".flybywire", ".git", "AGENTS.md", "Users/"):
+                        self.assertNotIn(forbidden_piece, target, f"Package README link {target} contains {forbidden_piece}")
+                    self.assertNotRegex(target, r"^[A-Za-z]:[\\/]", f"Drive-letter link in package README: {target}")
+                if target_no_frag:
+                    resolved = (REPO_ROOT / target_no_frag).resolve()
+                    self.assertTrue(resolved.is_relative_to(REPO_ROOT), f"Link escapes root {target} in {rel_md}")
+                    self.assertTrue(resolved.exists(), f"Broken package link {target} in {rel_md} -> {resolved}")
+                    checked_links += 1
+                    if frag and resolved.suffix.lower() == ".md":
+                        slugs = github_heading_slugs(resolved.read_text(encoding="utf-8"))
+                        self.assertIn(frag, slugs, f"Broken anchor #{frag} in {rel_md}")
+                elif frag:
+                    slugs = github_heading_slugs(md_path.read_text(encoding="utf-8"))
+                    self.assertIn(frag, slugs, f"Broken local anchor #{frag} in {rel_md}")
+                    checked_links += 1
         self.assertGreater(checked_links, 50, f"Expected many relative links audited, got {checked_links}")
 
     def test_documented_cmake_targets_and_export_scope_match_files(self) -> None:
@@ -418,6 +451,16 @@ class DocumentationLinkAndTargetAuditTests(unittest.TestCase):
         for rel in tracked_assets:
             self.assertTrue((REPO_ROOT / rel).is_file(), f"Documented repo asset missing: {rel}")
 
+        self.assertIn("PackageREADME.md", packaging)
+        self.assertIn("RENAME README.md", packaging)
+        self.assertNotIn("install(FILES README.md", packaging)
+        self.assertIn("DIRECTORY docs/", packaging)
+        self.assertIn('PATTERN "plans" EXCLUDE', packaging)
+        self.assertIn("DIRECTORY examples/", packaging)
+        self.assertIn("DIRECTORY tools/", packaging)
+        self.assertIn('PATTERN "__pycache__" EXCLUDE', packaging)
+        self.assertIn('PATTERN "build_release_package.py" EXCLUDE', packaging)
+
 
 class LicenseAndImageAuditTests(unittest.TestCase):
     def test_distinct_data_licenses_and_urls_and_no_unqualified_by_sa_only_claims(self) -> None:
@@ -426,8 +469,9 @@ class LicenseAndImageAuditTests(unittest.TestCase):
         notices = (REPO_ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
         catalogs_doc = (REPO_ROOT / "docs" / "CATALOGS.md").read_text(encoding="utf-8")
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        pkg_readme = (REPO_ROOT / "cmake" / "PackageREADME.md").read_text(encoding="utf-8")
 
-        for text_name, text in (("DATA_LICENSE.txt", data_license), ("THIRD_PARTY_NOTICES.md", notices)):
+        for text_name, text in (("DATA_LICENSE.txt", data_license), ("THIRD_PARTY_NOTICES.md", notices), ("PackageREADME.md", pkg_readme)):
             for needle in required_common:
                 self.assertIn(needle, text, f"{text_name} missing {needle}")
             self.assertIn("not cc by-sa", text.lower())
@@ -437,10 +481,10 @@ class LicenseAndImageAuditTests(unittest.TestCase):
             "https://creativecommons.org/licenses/by-nc/3.0/igo/",
             "https://cdsarc.cds.unistra.fr/viz-bin/cat/I/259",
         ):
-            for text_name, text in (("DATA_LICENSE.txt", data_license), ("THIRD_PARTY_NOTICES.md", notices), ("CATALOGS.md", catalogs_doc), ("README.md", readme)):
+            for text_name, text in (("DATA_LICENSE.txt", data_license), ("THIRD_PARTY_NOTICES.md", notices), ("CATALOGS.md", catalogs_doc), ("README.md", readme), ("PackageREADME.md", pkg_readme)):
                 self.assertIn(url, text, f"{text_name} missing canonical URL {url}")
 
-        for rel in ("README.md", "docs/CATALOGS.md", "docs/GENERATOR.md", "THIRD_PARTY_NOTICES.md", "DATA_LICENSE.txt"):
+        for rel in ("README.md", "cmake/PackageREADME.md", "docs/CATALOGS.md", "docs/GENERATOR.md", "docs/VALIDATION.md", "THIRD_PARTY_NOTICES.md", "DATA_LICENSE.txt"):
             raw = (REPO_ROOT / rel).read_text(encoding="utf-8")
             low = raw.lower()
             for phrase in ("cc by-sa-only", "cc by-sa 4.0-only"):

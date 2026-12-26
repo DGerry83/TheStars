@@ -8,7 +8,7 @@ Related guides: [Generator user guide](GENERATOR.md), [Catalogs and tools](CATAL
 
 ### 1.1 Installed package targets (`find_package`)
 
-After `cmake --install <build-dir> --config Release --prefix <prefix>` (`cmake/packaging.cmake`), the CMake package is at `<prefix>/lib/cmake/TheStars/TheStarsConfig.cmake`. Configure with `-DCMAKE_PREFIX_PATH=<prefix>` (or `-DTheStars_DIR=<prefix>/lib/cmake/TheStars`).
+After `cmake --install <build-dir> --config Release --prefix <prefix>` (`cmake/packaging.cmake`), the CMake package is at `<prefix>/lib/cmake/TheStars/TheStarsConfig.cmake`. Configure with `-DCMAKE_PREFIX_PATH=<prefix>` (or `-DTheStars_DIR=<prefix>/lib/cmake/TheStars`). In the release binary archive `TheStarsGenerator-0.1.0-win-x64.zip`, the extracted top-level folder `TheStarsGenerator-0.1.0-win-x64/` **is** `<prefix>` (it directly contains `lib/cmake/TheStars/`, `bin/`, `lib/`, `include/`, `assets/`, `docs/`, `examples/`, and `tools/`), and its root `README.md` is package-specific `cmake/PackageREADME.md`.
 
 Exported imported targets in `TheStarsTargets.cmake`:
 

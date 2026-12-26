@@ -2307,3 +2307,776 @@ Final `docs/images/` PNGs visually inspected after pure-client recapture (all 3 
 - Post-cleanup audit run with bytecode writing disabled: `python -B tests/Python.Tests/test_doc_audit.py -v` -> `Ran 9 tests in 0.214s` / `OK` (`0` cache dirs regenerated).
 - `build/` top-level entries after cleanup: `['benchmarks', 'c28-real-export', 'generator-validation', 'native-audit', 'renderer-validation', 'windows-msvc']` (original 5 dirs + retained C39 `native-audit` only; no C40 temp build dirs left).
 - `git diff --check` exit code: `0`. No commit, no push performed.
+
+## C41 Phase 0 — Onboarding and Mandatory Disagreement Record (2026-12-25)
+
+### Onboarding / Environment Verification (Raw Facts)
+
+| Item | Raw value / result |
+|---|---|
+| Baseline `HEAD` | `6a31d35f1a4f2f9c7c8c37bf52ff212fb1edc7a2` (`6a31d35 docs: add consumer and generator guides`), clean `## main...origin/main` at Phase 0 check; C40 changes already committed and pushed in baseline |
+| Shell / router | Git Bash `/usr/bin/bash` GNU bash `5.2.37` (x86_64-pc-msys), `&&` chaining; `FlyByWire/versions/v3/Router.md` class `PlanExecution` -> `PlanImplementation.md` (per-chunk contract execution with Phase 0 checkpoint) |
+| Build tools | VS18 CMake/CTest `4.3.1-msvc1` (`/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/{cmake,ctest}.exe`, not on `PATH`); MSVC `19.51.36248.0` / toolset `14.51.36231`; Python `3.14.0`; SDK `10.0.26100.0` under `D:\Windows Kits\10` (`fxc.exe` found by CMake) |
+| Presets / offline deps | Configure preset `windows-msvc` (VS 18 2026, x64, `BUILD_TESTING=ON`, C++20); build/test presets `windows-msvc-debug` and `windows-msvc-release`. Fresh offline configure requires `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` plus `-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=<repo>/build/windows-msvc/_deps/nlohmann_json-src` and `-DFETCHCONTENT_SOURCE_DIR_IMGUI=<repo>/build/windows-msvc/_deps/imgui-src` |
+| Pinned commits verified | `imgui` `1ddd7ee13d12cf2663ca175141e38398fab39711`, `nlohmann_json` `55f93686c01528224f448c19128836e7df245f72`; full MIT texts embedded in `THIRD_PARTY_NOTICES.md` (C40) |
+| GPU / benchmark / native retained facts | `D3D11CreateDevice(D3D_DRIVER_TYPE_HARDWARE)` `hr=0x0`, feature level `0xB000`; retained `build/benchmarks/benchmark_report.json` `complete=True referenceGrade=True` `32` scenarios `Release` GPU `AMD Radeon RX 6750 XT`; `build/benchmarks/smoke/benchmark_report.json` `mode=smoke complete=True referenceGrade=False` `16` scenarios; `build/native-audit/native-audit-report.json` `proposedM11Verdict=PASS` (`42/42` PASS Debug and Release) |
+| Test baseline before C41 edits | CTest total `38` (includes `Python.Smoke` running `python -m unittest discover`); Python unittest discovery total `131` (`9` in `test_doc_audit.py`); `python -B tests/Python.Tests/test_doc_audit.py` standalone -> `Ran 9 tests` `OK` |
+| Protected baseline manifest | `build/c41_baseline_manifest.json` (temp, to delete after final audit) recorded sha256/size/`mtime_ns` for `35` repo files (all files in retained `build/benchmarks`, `build/c28-real-export`, `build/generator-validation`, `build/renderer-validation`, `build/native-audit`, 3 bundled `.bin` catalogs, 3 frozen files `GATES.md`/`PROGRESS_LOG.md`/`CHUNK_MAP.md`, `CHUNK_C41_CONTRACT.md`, `DESIGN_SPEC.md`, `IMPLEMENTATION_PLAN.md`, 3 `docs/images/*.png`) plus real APPDATA `session.json` (sha256 `722093347ca75b9aa1e6d8722d257dde447800c25d52082b6defba5c0c40fbe2`, size `1651`, `mtime_ns=1798224615848274900`) and `settings.json` (sha256 `bbd0e9602e736af4b8d0f4e5ec406f9dffe132a232a0b6794d8811529292c43a`, size `370`, `mtime_ns=1798224615841785800`); `C:\Users\Matt\Documents\TheStars` `exists=False` |
+| Real APPDATA / retention rules | User prompt forbids commit/push, GitHub release, repo visibility changes, and edits to frozen `GATES.md`/`PROGRESS_LOG.md`/`CHUNK_MAP.md` (overrides `CHUNK_C41_CONTRACT.md:51` commit/push and `:50` C41 commit ID). `IMPEDIMENTS.md` pre-append bytes checked: `CRLF=0`, `CR=0`, ends with LF. `.gitignore:2` ignores `build/` so `build/release/` deliverables stay on disk untracked |
+
+### Pre-Implementation Package / Layout / Doc Audit Raw Findings
+
+| Item | Measured fact |
+|---|---|
+| Current `cmake/packaging.cmake` (54 lines) | `:5` `include/` -> `${CMAKE_INSTALL_INCLUDEDIR}`; `:6` all `assets/` -> `assets` (`PATTERN ".gitkeep" EXCLUDE`); `:7` `README.md LICENSE DATA_LICENSE.txt THIRD_PARTY_NOTICES.md CHANGELOG.md` -> `.`; `:9-23` export `TheStarsCore`/`TheStarsApplication` (+`TheStarsD3D11`/`TheStarsGenerator` if targets) with `EXPORT TheStarsTargets` namespace `TheStars::` (`EXPORT_NAME` = `Core`/`Application`/`D3D11`); `:25-31` `TheStarsGenerate` and `TheStarsBenchmark` to `${CMAKE_INSTALL_BINDIR}` without `EXPORT`; `TheStarsInfrastructure` NOT installed/exported |
+| `TheStarsInfrastructure` non-export enforced by test | `tests/Python.Tests/test_doc_audit.py:391-398` parses `set(thestars_install_targets` .. `install(\n    TARGETS` block and asserts `TheStarsInfrastructure` absent; `docs/INTEGRATION.md:23` documents it as source-tree-only (build-only `$<BUILD_INTERFACE>` `src` includes) |
+| Layout lookup candidates in code | `FindBundledRealSkyPath` candidate 1 `<exeDir>/../assets/catalogs/RealSky.bin` (and benchmark `ResolveBundled400kPath` candidate 1 `<exeDir>/../assets/catalogs/hyg_v42_tycho2_400k.bin`) resolve under `<root>/bin/` layout; design `DESIGN_SPEC.md:26-35` §1.4 lists 6 flat root entries (exe at zip root, only `RealSky.bin` under assets) — superseded for C41 by `CHUNK_C41_CONTRACT.md:27-35` required `bin/` exes + public headers/static libs/CMake config + assets + `docs/` + images + package README + examples + relevant tools + notices + `CHANGELOG.md` + deliberate expanded NonCommercial data |
+| `CHANGELOG.md` | Currently 9 lines: `## Unreleased` with 3 bootstrap bullets only; `0` tests grep-match `CHANGELOG.md` content. Local `date` = `2026-12-25` (`-0500`); `IMPLEMENTATION_PLAN.md` and contract dates use `2026-12-26` workflow dates |
+| C40 installed README broken links | Measured in C40 install prefix: `14` relative link occurrences / `11` unique unresolved target paths (`.flybywire/...` x3, `AGENTS.md`, `docs/*.md` x5, `tools/README.md`, `examples/MinimalD3D11/README.md`) because `docs/` not installed and root source `README.md` installed verbatim |
+| Simulated proposed install set link audit (Phase 0 read-only Python simulation) | Simulated package tree = install `bin/`+`lib/`+`include/`+`assets/` (excluding `.gitkeep`) + `docs/` `*.md` and `*.png` (excluding `plans`/`.gitkeep`) + `examples/MinimalD3D11` `{README.md, main.cpp, CMakeLists.txt}` + `tools/` `*.py` and `*.md` (excluding `__pycache__`, `build_release_package.py`) + 4 root notices/`CHANGELOG.md` + package `README.md`. Link check on all 5 `docs/*.md`, `tools/README.md`, `examples/MinimalD3D11/README.md` (internal relative links & anchors) = `0` broken. Package `README.md` (`cmake/PackageREADME.md` installed `RENAME README.md`) not yet written; links chosen to resolve both at package root and source root |
+| Machine-local absolute path strings in package-bound files | Exactly `5` lines contain `Users/Matt`: `docs/VALIDATION.md:174`, `docs/VALIDATION.md:244` (`C:\Users\Matt\AppData\Roaming\TheStars...` -> replace with `%APPDATA%\TheStars` generic notation); `examples/MinimalD3D11/README.md:63` (`REPO_ROOT="C:/Users/Matt/source/repos/TheStars"` -> `REPO_ROOT="$(pwd)"` run from repo root); `tools/README.md:45`, `tools/README.md:122` (`C:/Users/Matt/source/repos/CinematicShaders/HipparcosData/hyg_v42csv/hyg_v42.csv` -> `path/to/hyg_v42.csv` generic CSV path). Root `LICENSE`, `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `assets/*.txt` have `0` `Users/Matt` strings (`THIRD_PARTY_NOTICES.md` already states local source checkout path is not a package dependency) |
+| Other source-only references in package-bound text | `tools/README.md:227` inline code reference to `.flybywire/active/2026-12-24_TheStars_Implementation/EXPANDED_SKY_SCHEDULE.md`; `docs/VALIDATION.md:28,246` inline code references to `.flybywire/knowledge/ENVIRONMENT.md` / active frozen workflow files in C40 historical verification sections (inline code, not Markdown links). `test_doc_audit.py:23` `SPEC_PATH` reads `.flybywire/finished/2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md` (source-tree test); source `README.md:11-13` has 3 Markdown links into `.flybywire/finished/` (`2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md`, `2026-12-24_NewProject_TheStars/IMPLEMENTATION_PLAN.md` / `PLANNING_WORKSHEET.md` — all inside `.flybywire/finished/`) |
+| `TheStarsGenerate` CLI flags | `tools/generate_catalog.cpp:28-43` parses ONLY `<recipe.json> <output.bin> [--overwrite]`; no `--version` or `--smoke` (`--help`/bad args print `Usage: TheStarsGenerate <recipe.json> <output.bin> [--overwrite]` exit `2`). `TheStarsGenerator` supports `--version` and `--smoke`; `TheStarsBenchmark` supports `--version`, `--smoke`, `--full`, `--help` |
+| Retained `build/c28-real-export` write source | `tests/Application.Tests/ExportTests.cpp:782` writes 7 files to `<THESTARS_SOURCE_DIR>/build/c28-real-export` during CTest (byte-identical content, advancing `mtime_ns`). Running full CTest only inside extracted clean source archive sets `THESTARS_SOURCE_DIR` to extracted source so original checkout retained `build/c28-real-export` hashes AND mtimes stay untouched |
+| Frozen gates / M12 location | Frozen `GATES.md` contains only `G1`–`G7` rows (all `PASS`); `G12` is plan milestone group label (`IMPLEMENTATION_PLAN.md` milestone 12: `Documentation and release package`, criterion `All 28 acceptance criteria pass`, gate column `G12`), NOT a `GATES.md` row. `CHUNK_MAP.md` / `PROGRESS_LOG.md` updates proposed for lead only |
+| C40-stale statements to update per contract `:46` | `README.md:24` package note; `docs/GENERATOR.md:77-80` (and C41-pending lines ~104–106, ~572, ~579); `docs/CATALOGS.md:365` (prune NonCommercial in C41 wording — contract mandates keeping NonCommercial) and ~218; `docs/VALIDATION.md` §8.2 (`:248`, `:274-286` C40-deferred table; note test `test_doc_audit.py` does not assert on §8.2 deferral wording, only string inventory markers and target names); `docs/VALIDATION.md:174,244` local path strings; `docs/PERFORMANCE.md` ~545 `per rulings C41` phrase (verify exact line when editing); `tools/README.md:45,122,227` and source-vs-package commands note (`tests/` not in binary package); `docs/INTEGRATION.md` package root `<prefix>` note (extracted wrapper root has `lib/cmake/TheStars` directly); `tools/README.md` `TheStarsGenerate` / benchmark paths `bin/` in package |
+
+### Disagreement / Ambiguity Items Submitted for Ruling (`C41-D1`..`C41-D8`)
+
+1. `C41-D1` Final zip directory tree layout (`bin/` install tree + single wrapper folder) vs `DESIGN_SPEC.md` §1.4 flat 6-entry zip; exported target set.
+   - Evidence: `CHUNK_C41_CONTRACT.md:29-33` requires `bin/TheStarsGenerator.exe`, `TheStarsGenerate.exe`, `TheStarsBenchmark.exe`, public headers, static libs, CMake config/targets, full required assets, `docs/`+images, package README, examples, documented tool files, and expanded NonCommercial assets. `DESIGN_SPEC.md:26-35` lists 6 flat root entries (`TheStarsGenerator.exe` at zip root). `TheStarsInfrastructure` is unexported and asserted absent from install export block by `test_doc_audit.py:395`.
+   - Proposal: Stage via Release `cmake --install` into a wrapper directory named `TheStarsGenerator-0.1.0-win-x64/` so zip root contains single top folder `TheStarsGenerator-0.1.0-win-x64/` with `<root>/bin/` (3 exes), `<root>/lib/` (`TheStarsCore.lib`, `TheStarsApplication.lib`, `TheStarsD3D11.lib` and `lib/cmake/TheStars/*`), `<root>/include/`, `<root>/assets/` (all assets, exact bytes), `<root>/docs/`, `<root>/examples/MinimalD3D11/`, `<root>/tools/`, and root `README.md` (package-specific), `LICENSE`, `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `CHANGELOG.md`. Keep exported targets unchanged (`TheStars::Core`, `TheStars::Application`, `TheStars::D3D11`, imported exe `TheStars::TheStarsGenerator`; `TheStars::Infrastructure` remains source-only per C40-D1 and `test_doc_audit.py:395`). Treat contract `:27-35` as superseding §1.4 flat list; leave frozen `DESIGN_SPEC.md` untouched.
+
+2. `C41-D2` Package-specific `README.md` and `docs/`/`examples/`/`tools/` install rules so all extracted Markdown links resolve and no source-only/absolute local links ship as package resources.
+   - Evidence: Current `packaging.cmake:7` installs source `README.md` verbatim (`14` broken link occurrences / `11` unique targets in clean prefix). Link simulation over proposed docs/examples/tools set gave `0` broken links. `5` `Users/Matt` lines exist (listed above) plus `tools/README.md:227` `.flybywire/active` inline reference. Package-bound Python tools (`tools/README.md`) document some source-only `tests/data/...` and `unittest` paths that are not in binary zip.
+   - Proposal:
+     - Add `cmake/PackageREADME.md` (outside `docs/`), installed by separate `install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PackageREADME.md" DESTINATION . RENAME README.md)` while removing `README.md` from `packaging.cmake:7` `FILES` list (leaving `LICENSE DATA_LICENSE.txt THIRD_PARTY_NOTICES.md CHANGELOG.md` installed to `.`). Keep target `install(\n    TARGETS` block text unchanged for `test_doc_audit.py:393`.
+     - Add installs: `docs/` with `FILES_MATCHING PATTERN "*.md" PATTERN "*.png" PATTERN "plans" EXCLUDE PATTERN ".gitkeep" EXCLUDE`; `examples/` with `FILES_MATCHING PATTERN "*.md" PATTERN "*.cpp" PATTERN "CMakeLists.txt" PATTERN "build" EXCLUDE PATTERN "out" EXCLUDE` (installs exactly 3 MinimalD3D11 files); `tools/` with `FILES_MATCHING PATTERN "*.py" PATTERN "*.md" PATTERN "__pycache__" EXCLUDE PATTERN ".pytest_cache" EXCLUDE PATTERN "build_release_package.py" EXCLUDE`. Keep `assets/` and `include/` rules unchanged.
+     - `cmake/PackageREADME.md` includes prominent Tycho-2 CC BY-NC 3.0 IGO NonCommercial banner + HYG CC BY-SA 4.0 + MIT licensing summary with all 4 canonical URLs required by `test_doc_audit.py` (`https://creativecommons.org/licenses/by-sa/4.0/`, `https://github.com/astronexus/HYG-Database`, `https://creativecommons.org/licenses/by-nc/3.0/igo/`, `https://cdsarc.cds.unistra.fr/viz-bin/cat/I/259`), package tree diagram (`bin/`, `lib/cmake/TheStars`, `include/`, `assets/`, `docs/`, `examples/`, `tools/`), exact `bin/TheStarsGenerator.exe`, `bin/TheStarsBenchmark.exe`, `bin/TheStarsGenerate.exe` and Python tool commands using external output/APPDATA paths, external `find_package` consumer pointer, and only relative links (`docs/INTEGRATION.md` etc., `tools/README.md`, `examples/MinimalD3D11/README.md`, `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `CHANGELOG.md`) that resolve both at package root and at source root (`REPO_ROOT`).
+     - Source `README.md` keeps source-tree links (so `test_doc_audit.py` source link test passes) and updates line 24 note only to state binary zip ships `cmake/PackageREADME.md` as package `README.md` with installed `docs/`/tools/examples links. Clean all 5 `Users/Matt` strings listed above; clean `tools/README.md:227` `.flybywire/active/...` inline reference and add source-vs-package command note in `tools/README.md` (marking `tests/data` / `python -m unittest` examples as source-checkout-only and giving package-runnable equivalents). In `docs/VALIDATION.md`, label remaining `.flybywire` inline strings explicitly as C40 historical source-tree provenance (not package files) or reword §8 to final C41 package state (see `C41-D7`).
+
+3. `C41-D3` NonCommercial data retention and location of reproducible packaging tooling.
+   - Evidence: `CHUNK_C41_CONTRACT.md:35` mandates keeping Tycho-2 NonCommercial expanded data with prominent terms and forbids silently removing expanded assets. `packaging.cmake:6` already installs all `assets/` byte-identically (`RealSky.bin`, `hyg_v42_tycho2_250k.bin`, `hyg_v42_tycho2_400k.bin`, `.csv.gz`, `NOTICE` files, config, templates). `CHUNK_C41_CONTRACT.md:35` forbids workflow-session archives and build scripts that aren't package-relevant in binary zip.
+   - Proposal: Keep `packaging.cmake:6` unchanged so expanded 250k/400k `.bin`, `.csv.gz`, and verbatim Tycho-2/HYG notice files are installed byte-identically; put prominent NonCommercial warning at top of `cmake/PackageREADME.md` in addition to `DATA_LICENSE.txt`/`THIRD_PARTY_NOTICES.md`/`CATALOGS.md`/`GENERATOR.md`. Put reproducible stdlib Python packaging script at `tools/build_release_package.py` (runs CMake Release `cmake --install` into staging dir, builds deterministic `zipfile` binary zip with single top folder `TheStarsGenerator-0.1.0-win-x64/`, sorted member paths, fixed `date_time=(2026,12,25,0,0,0)` and `ZIP_DEFLATED`, writes `<hex>  <filename>` `.sha256`; also builds clean source zip from filtered `git ls-files --cached --others --exclude-standard` and runs package hygiene/required-file/forbidden-pattern prechecks). Exclude `tools/build_release_package.py` from binary zip `tools/` via `PATTERN "build_release_package.py" EXCLUDE` so only documented user-facing catalog Python tools ship in binary `tools/`. Write machine-readable acceptance report JSON `build/release/TheStarsGenerator-0.1.0-win-x64-acceptance.json` after executing all verification steps so it records real measured outputs and hashes.
+
+4. `C41-D4` "all three installed executables' documented version/smoke paths" (`CHUNK_C41_CONTRACT.md:40`) vs `TheStarsGenerate` lacking `--version`/`--smoke`.
+   - Evidence: `tools/generate_catalog.cpp:28-43` accepts only `<recipe.json> <output.bin> [--overwrite]`; `--version`/`--smoke`/`--help` exit `2` with usage line. `TheStarsGenerator` and `TheStarsBenchmark` support `--version` and `--smoke`. Contract `CHUNK_C41_CONTRACT.md:46` and "Do not modify unrelated runtime features" constrain C41 to packaging/metadata/docs.
+   - Proposal: Add NO new CLI flags to `TheStarsGenerate`. Execute and record:
+     - `TheStarsGenerator`: `--version` (`rc=0`, exact `TheStars Generator 0.1.0`) and `--smoke` (`rc=0`, exact smoke line, isolated external `APPDATA`/`THESTARS_SMOKE_APPDATA_DIR`/temp CWD, verify smoke session `activeCatalogPath` points inside extracted package `assets/catalogs/RealSky.bin`).
+     - `TheStarsBenchmark`: `--version` (`rc=0`, `TheStarsBenchmark 0.1.0`) and `--smoke --output-dir <external temp>` (`rc=0`, `16/16` hardware smoke into external temp dir; verify `bundled400k` `catalogSourcePath` resolves to extracted package `assets/catalogs/hyg_v42_tycho2_400k.bin`), plus `--full --driver hardware --output-dir <external temp>` (`32/32`, `complete=true`, `referenceGrade=true`).
+     - `TheStarsGenerate`: documented generation CLI `TheStarsGenerate <recipe.json> <output.bin>` (using external temp copy of package `assets/config/default.recipe.json`, never overwriting bundled asset) -> validate output with package `tools/validate_catalog.py` and reload in C++/generator session path; also verify no-overwrite refusal (`rc=1`, existing file hash unchanged) and bad-arg usage exit `2`. Document this exact mapping in acceptance report and `GENERATOR.md`/package README.
+
+5. `C41-D5` Clean source archive composition and clean offline Debug/Release build + CTest strategy preserving original retained `build/c28-real-export` mtimes.
+   - Evidence: No C41 commit is allowed before verification (`user/parent` override). `git archive HEAD` omits uncommitted C41 files. `ExportTests.cpp:782` writes `build/c28-real-export` under baked `THESTARS_SOURCE_DIR` (advances mtimes of retained C28 files if run in original checkout). `test_doc_audit.py:23` requires `.flybywire/finished/2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md`; source `README.md` links 3 files under `.flybywire/finished/`.
+   - Proposal: Build clean source zip `TheStars-0.1.0-source.zip` (+ `.zip.sha256`) from `git ls-files --cached --others --exclude-standard` filtered to exclude `__pycache__`, `*.pyc`, and everything under `.flybywire/` EXCEPT `.flybywire/finished/` (so `.flybywire/active/` sessions/`IMPEDIMENTS.md`/contracts and `.flybywire/knowledge/` are excluded from source zip while `DESIGN_SPEC.md`/`IMPLEMENTATION_PLAN.md`/`PLANNING_WORKSHEET.md` remain and source README links + `SPEC_PATH` resolve). Extract to clean temp dir; verify `0` `.flybywire/active/` files; run offline configure (`FETCHCONTENT_FULLY_DISCONNECTED=ON` + local `_deps` source dirs) -> Debug build (`rc=0`, `0` errors, `0` `warning C`) -> full CTest Debug (`38/38` pass) -> Release build (`rc=0`, `0` errors, `0` `warning C`) -> full CTest Release (`38/38` pass), all inside extracted clean source tree (so `ExportTests` writes `<clean-src>/build/c28-real-export`, never original retained dir). Retain `TheStars-0.1.0-source.zip` and `.zip.sha256` alongside binary zip in `build/release/`; delete extracted temp build tree after transcribing logs/results.
+
+6. `C41-D6` Commit/push/commit-ID conflict, `CHANGELOG.md` release metadata, and frozen gate/progress/map ownership.
+   - Evidence: `CHUNK_C41_CONTRACT.md:50` asks for final commit ID and `:51` says commit and push to `origin/main`. User/parent prompt explicitly forbids commit, push, publishing GitHub release, or changing private visibility, and forbids editing `GATES.md`/`PROGRESS_LOG.md`/`CHUNK_MAP.md`. Frozen `GATES.md` has `G1`–`G7` only (no `G12` row). `CHANGELOG.md` is stale at 9 bootstrap lines.
+   - Proposal: Perform zero git commits/pushes and zero frozen file edits; leave repo private and publish nothing. Record `baselineCommit = "6a31d35f1a4f2f9c7c8c37bf52ff212fb1edc7a2"`, `c41CommitStatus = "uncommitted-pending-lead-review"`, and `finalHeadAtHandoff` (expected `6a31d35...` unless lead commits concurrently — read actual `HEAD` at handoff) in acceptance JSON and final handoff, with exact note that C41 commit ID is produced by lead when committing. Return proposed `PROGRESS_LOG.md` C41 row and proposed `CHUNK_MAP.md` C41 status/`M12` update text for lead to apply. Rewrite `CHANGELOG.md` with `## [0.1.0] - 2026-12-25` (verified local date) summarizing Added / Changed / Fixed / Documentation / Data & Licensing for the complete 0.1.0 library, generator, tools, and C37–C40 features/fixes (`569d1a9`, `cad4d69`, `8787fac`, `5b9acda`, `b2bb4d2`, `4596db3`, `1d44f60`, C40 docs/notices), plus link/reference definitions only to package-existing files (or none), keeping `README.md` and `DATA_LICENSE.txt` references package-valid.
+
+7. `C41-D7` Updating C40-stale package documentation and extending `test_doc_audit.py` while keeping CTest `38` and Python `131` counts unchanged.
+   - Evidence: `CHUNK_C41_CONTRACT.md:46` authorizes updating final README/docs where package behavior differs from C40 expectations. `test_doc_audit.py` currently defines 9 test methods (`AUDIT_MARKDOWN_FILES` links resolved relative to each doc's parent dir; `packaging.cmake` target-set slice check; license/image assertions; `SPEC_PATH` read). Adding new test methods or CTest entries would change 131 / 38 counts and require `VALIDATION.md` count edits.
+   - Proposal: Update C40-stale statements in `README.md` (line 24 note only), `docs/GENERATOR.md`, `docs/CATALOGS.md`, `docs/VALIDATION.md` (including replacing §8.2 C40 handoff table with final C41 package layout, extracted-zip verification results summary/commands, and AC26/AC27 final package evidence pointers — keeping C40 historical results clearly labeled as C40 evidence and keeping `TheStars::Infrastructure` non-export text intact), `docs/PERFORMANCE.md` C41-pending phrase, `docs/INTEGRATION.md` (note extracted zip wrapper root IS `<prefix>` containing `lib/cmake/TheStars` directly), `examples/MinimalD3D11/README.md` (clean `REPO_ROOT` line and note package contains `examples/` sources while `find_package` consumer uses installed `lib/cmake/TheStars`), and `tools/README.md` (clean `Users/Matt` lines and `.flybywire` ref; distinguish package vs source-tree commands). Leave `docs/images/*.png` byte-identical (SHA-256 in `VALIDATION.md` image table stays valid; `GENERATOR.md` still references `images/<name>` so `test_doc_audit.py:487` passes). Leave `test_doc_audit.py` `SPEC_PATH` unchanged. Extend EXISTING methods in `test_doc_audit.py` (keeping exactly 9 methods so Python discovery stays `131` and CTest stays `38`, and keeping `tests/CMakeLists.txt` untouched):
+     - In Markdown link audit method: also audit `cmake/PackageREADME.md` links resolved against `REPO_ROOT` (simulated package root) and audit `CHANGELOG.md` relative links against `REPO_ROOT`; assert `PackageREADME.md` links contain no `.flybywire`, `AGENTS.md`, drive letters, or `Users/`.
+     - In packaging/CMake target audit method: keep existing `tset_block` check and add assertions that `packaging.cmake` installs `cmake/PackageREADME.md` `RENAME README.md` (and not source `README.md` at root), installs `docs/`, `examples/`, `tools/` with `PATTERN` exclusions for `plans`, `__pycache__`, and `build_release_package.py`, and keeps `assets/` install rule.
+     - In license audit method(s): include `cmake/PackageREADME.md` text alongside source `README.md` for the 4 canonical URLs, `CC BY-SA 4.0`, `CC BY-NC 3.0 IGO`, `NonCommercial`, and no unqualified `cc by-sa-only` claim checks.
+     - Leave `IMPEDIMENTS.md` out of package and out of source zip (inside `.flybywire/active/`).
+
+8. `C41-D8` Exact local release artifact filenames, acceptance report schema, cleanup boundary, and residual environmental limitations.
+   - Evidence: Contract requires `build/release/TheStarsGenerator-0.1.0-win-x64.zip` plus checksums and acceptance report; source archive optional (`CHUNK_C41_CONTRACT.md:23`). `build/` is git-ignored. Single-machine hardware (AMD Radeon RX 6750 XT, driver `32.0.21045.29003`, Windows 11 `10.0.22631`, Ryzen 5 3600) is the only physical GPU available; C40 already documented nonblocking UI behaviors.
+   - Proposal: Leave on disk in `build/release/` (all git-ignored):
+     - `TheStarsGenerator-0.1.0-win-x64.zip`
+     - `TheStarsGenerator-0.1.0-win-x64.zip.sha256` (`<hex>  TheStarsGenerator-0.1.0-win-x64.zip`)
+     - `TheStars-0.1.0-source.zip` and `TheStars-0.1.0-source.zip.sha256`
+     - `TheStarsGenerator-0.1.0-win-x64-acceptance.json` (written LAST after zips finalized so recorded zip SHA-256 values are final; contains toolchain/pins/hardware info, `baselineCommit`, `c41CommitStatus`, `finalHeadAtHandoff`, `releasePublished=false`, `repoVisibilityUnchanged=true`, clean offline Debug/Release build + `38/38` CTest results per config, Python `131` test count, external `find_package` consumer results from clean source install and extracted zip, extracted zip link/anchor/image/forbidden-file/license/NonCommercial byte-equality audits, determinism proof showing two independent staged builds produce identical binary zip SHA-256, all three executable checks, benchmark smoke/full extracted runs, `TheStarsGenerate` round-trip + overwrite refusal, extracted generator interactive input/persistence smoke for AC16/AC19 evidence, and explicit 28-row `AC1`–`AC28` matrix each with `status="PASS"`, concrete test names / report paths / measured numbers, plus `residualLimitations` array)
+     - Optional `SHA256SUMS.txt` in `build/release/` listing SHA-256 for binary zip, source zip, and acceptance JSON (computed after acceptance JSON written).
+   - Cleanup & preservation boundary: Before final reply, delete all temporary C41 verification dirs/scripts/manifests (`build/c41_*` temp dirs/files except `build/release/`, external temp extraction dirs under system `TEMP`, temp benchmark/consumer/smoke/appdata dirs), remove `__pycache__` under `tools/` and `tests/` (including the pre-existing `tests/Python.Tests/__pycache__` present at Phase 0), verify post-cleanup `build/` top-level == `['benchmarks', 'c28-real-export', 'generator-validation', 'native-audit', 'renderer-validation', 'release', 'windows-msvc']`, verify original `35` protected repo files and 2 real APPDATA files match `build/c41_baseline_manifest.json` on sha256/size/`mtime_ns` with `0` mismatches and `C:\Users\Matt\Documents\TheStars` still absent, verify `git diff` on `GATES.md`/`PROGRESS_LOG.md`/`CHUNK_MAP.md` empty, and use `python -B` for post-cleanup checks.
+   - Recorded residual limitations in acceptance JSON and handoff: verified on one Windows 11 machine with one physical GPU (`AMD Radeon RX 6750 XT`, driver `32.0.21045.29003`) plus WARP correctness runs (clean extracted zip/source directories used as clean-room proxy for a second physical machine — no second physical PC run claimed); external `https://` links checked for canonical URL presence/format and relative links/anchors checked on disk (no live network fetch required for package self-containment); clean source archive built from tracked + new non-ignored working-tree files at baseline `6a31d35` (no C41 commit exists pre-handoff per no-commit rule); known C40 nonblocking UI behaviors unchanged and documented (`Help -> Documentation` opens About modal, static About URL text, Export completion tab label shows literal `{path}` twice while status bar/toast show formatted path, error dialog dismiss uses `common.cancel` and lacks Retry/Recreate buttons, per-file sequential export commit rather than 6-file transaction, STRC 32-bit legacy HIP/ordinal and `Origin`/`RecipeVersion`/`CatalogId` round-trip nuances documented in `CATALOGS.md`, historical C37 anomaly root cause unconfirmed with C39 native audit `PASS`).
+
+### Phase 0 State
+
+- No C41 packaging, script, test, doc, or `CHANGELOG.md` implementation edits made yet (only this `IMPEDIMENTS.md` Phase 0 append and temporary git-ignored `build/c41_baseline_manifest.json`).
+- Paused at Phase 0 checkpoint for parent rulings (`ACCEPT` / `REJECT` / `MODIFY` on `C41-D1`..`C41-D8`).
+
+
+### IMP-C41 Ruling Record
+
+| ID | Ruling | Reason / instruction |
+|---|---|---|
+| C41-D1 | ACCEPT | Use one relocatable wrapper directory with bin/lib/include/assets/docs/examples/tools and existing exported targets; the C41 contract supersedes the historical flat-list design detail. |
+| C41-D2 | ACCEPT | Add package-specific README, install docs/examples/tool docs/scripts, remove local-machine/source-only references, and verify links from source and extracted package roots. |
+| C41-D3 | ACCEPT | Preserve all NonCommercial assets/notices and use a stdlib deterministic ZIP/source-archive builder with required/forbidden prechecks. |
+| C41-D4 | ACCEPT | Do not add Generate CLI flags; use its documented recipe/validate/reload/overwrite/usage path and Generator/Benchmark version/smoke/full hardware checks. |
+| C41-D5 | ACCEPT | Build filtered source archive and run clean offline Debug/Release full suites inside the extracted source before deleting its temporary build tree. |
+| C41-D6 | ACCEPT | Leave all commits/pushes to parent, keep frozen files untouched, record actual HEAD/handoff status, and write CHANGELOG 0.1.0 using the verified local date 2026-12-25. |
+| C41-D7 | ACCEPT | Synchronize current package docs and extend existing audit methods without changing test counts or Infrastructure export policy. |
+| C41-D8 | ACCEPT | Retain final ZIPs/checksums/acceptance JSON only, clean temporary state, preserve all protected/user files, and record single-machine/external-link/working-tree limitations explicitly. |
+
+## C41 Release Package and Final Acceptance — Raw Implementation and Verification Evidence (2026-12-25)
+
+### Rulings Implemented and Changed Source Files
+
+- `IMP-C41` `C41-D1`..`C41-D8` all `ACCEPT` and implemented as approved. Zero runtime C++/header/shader logic or dependency pin changes (`src/`, `include/`, `shaders/` porcelain diff empty; `_deps` checkouts clean at exact pins). Zero commits/pushes/releases/visibility changes. Frozen `GATES.md`, `PROGRESS_LOG.md`, `CHUNK_MAP.md` untouched (`git diff --quiet` rc=0).
+- Package layout per `C41-D1`: single wrapper `TheStarsGenerator-0.1.0-win-x64/` with `bin/` (3 exes), `lib/` (3 `.lib` + `cmake/TheStars`), `include/` (21 headers), full `assets/` (byte-identical incl. NonCommercial expanded data/notices), `docs/` (5 guides + 3 PNGs), `examples/MinimalD3D11/` (3 files), `tools/` (10 Python/README entries, builder script excluded), package `README.md` (from `cmake/PackageREADME.md`), `LICENSE`, `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `CHANGELOG.md`. Exported CMake targets unchanged; `TheStars::Infrastructure` not exported.
+- `test_doc_audit.py` extended inside its existing 9 methods only (CTest total stays 38, Python unittest total stays 131); it now also audits `cmake/PackageREADME.md` and `CHANGELOG.md` links, `packaging.cmake` package install rules/exclusions, `PackageREADME.md` license banner/canonical URLs, and `docs/VALIDATION.md` unqualified-claim checks.
+
+| File | Size (bytes) | SHA-256 |
+|---|---:|---|
+| `CHANGELOG.md` | 7,292 | `213ec5fde9956d0f8f4139588614de9b4ca54b0172b2d5fa954620bda86a4d76` |
+| `README.md` | 36,155 | `baa602c96c701c446de6260cdd58262155caadf6c6b67d1b5a434c00f5bd745c` |
+| `cmake/PackageREADME.md` | 10,712 | `4e10b899cb07ea561855c8420adec9ca6cbe70d46dfd4e58ae5e28004cbda32f` |
+| `cmake/packaging.cmake` | 2,474 | `cdd06d8b8bf2306e0031d8af212abd40179f655d02404f16daa73859e265eb01` |
+| `docs/CATALOGS.md` | 50,935 | `4806b075f4cf8b067f145592c16a444c7d116f0f833862e3981c6c8df5457234` |
+| `docs/GENERATOR.md` | 114,625 | `4714208c05532cd3b41332e15cec619c144b22035417e3ab7e47b9780498c78b` |
+| `docs/INTEGRATION.md` | 49,637 | `6d54a31a997c5ad419e5de8fa69abaf6315a88139800d5a2608e8cf28cdf126c` |
+| `docs/VALIDATION.md` | 80,970 | `e128265c95e6a00a0215f35e863dbaac55caf983fa9a510ddd30567cd96bc34d` |
+| `examples/MinimalD3D11/README.md` | 14,364 | `f531c70eb6319aa34f338b3e2f4d83c43a81ef45cfb89647aeeebaed82a2e6fd` |
+| `tests/Python.Tests/test_doc_audit.py` | 28,364 | `3e5954c5afc1daa0ac93afdf21624cb60b790ffc4e9da4bf8c1fbe4bb65a5e55` |
+| `tools/README.md` | 20,250 | `a90e6cf0094aa0ce4f2c0c2e67c44872ecb44a15b6e7e6d31733d704e665c022` |
+| `tools/build_release_package.py` | 13,011 | `85e1b24a00a6787de7e8fe25647e3ee1fb453074128b05d10802e08cd0e70299` |
+
+### Clean Source Archive Offline Build / Test Results
+
+- Archive `build/release/TheStars-0.1.0-source.zip`: SHA-256 `2ea63e8bb8a2c1554add89bc9d0595a059120b14646285953bc6cf014b321591`, `61,326,491` bytes, `293` file members under `TheStars-0.1.0-source/`, `54` non-finished `.flybywire` entries excluded, `0` `.flybywire/active/` members. Extracted to temporary `build/c41_work/src_extract/` (removed after runs).
+- Configure (CWD = extracted source root): `cmake --preset windows-msvc -B <extracted>/build/win -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=<repo>/build/windows-msvc/_deps/nlohmann_json-src -DFETCHCONTENT_SOURCE_DIR_IMGUI=<repo>/build/windows-msvc/_deps/imgui-src`. All 7 steps below ran with `ALL_RC_ZERO=True`; raw logs were read and summarized into acceptance JSON before temp tree deletion.
+
+| Step | rc | Wall (s) | errors | warning C | CTest result |
+|---|---:|---:|---:|---:|---|
+| `configure` | 0 | 10.45 | 0 | 0 | `` |
+| `build_debug` | 0 | 53.70 | 0 | 0 | `` |
+| `ctest_debug` | 0 | 195.35 | 0 | 0 | `['100', '0', '38']` |
+| `build_release` | 0 | 70.26 | 0 | 0 | `` |
+| `ctest_release` | 0 | 98.01 | 0 | 0 | `['100', '0', '38']` |
+| `build_minimal_release` | 0 | 1.28 | 0 | 0 | `` |
+
+- All `38` CTest test names verified `PASS` in BOTH Debug and Release JUnit maps: `Application.BenchmarkRunnerTests, Application.CatalogUseCaseTests, Application.ExportTests, Application.GenerationJobTests, Application.PresenterTests, Application.RecipeTests, Application.SessionTests, CLI.TheStarsBenchmark, CLI.TheStarsGenerate, Core.CatalogTests, Core.GalacticDensityTests, Core.GenerationTests, Core.GeneratorCancellationTests, Core.MathTests, Core.RandomTests, Core.SettingsContractTests, Core.SettingsTests, Core.StellarPopulationTests, Generator.FolderDialogSmoke, Generator.ShellSmoke, Generator.Version, Infrastructure.D3D11CubemapTests, Infrastructure.D3D11GpuTimerTests, Infrastructure.D3D11NativeSafetyTests, Infrastructure.D3D11RendererTests, Infrastructure.D3D11ResourceTests, Infrastructure.D3D11StateTests, Infrastructure.GenerationExecutorTests, Infrastructure.GeneratorViewTests, Infrastructure.JsonRepositoryTests, Infrastructure.PresenterGenerationIntegrationTests, Infrastructure.SettingsSessionRepositoryTests, Infrastructure.StrcCodecTests, Infrastructure.StrcRepositoryTests, Infrastructure.UiContractTests, Infrastructure.WicEncoderTests, Infrastructure.Win32InputTests, Python.Smoke`.
+- Python unittest count = `131` (`success=True`; standalone re-run `Ran 131 tests` `OK` tail `['----------------------------------------------------------------------', 'Ran 131 tests in 21.250s', '', 'OK']`); per-module counts `{"test_build_expanded_sky": 13, "test_build_real_sky": 8, "test_catalog_format": 36, "test_color": 11, "test_convert_hyg": 26, "test_doc_audit": 9, "test_hyg_csv": 20, "test_smoke": 1, "test_validate_catalog": 7}`. `test_doc_audit.py` = `9` methods (`Ran 9 tests OK`).
+- Shaders: 9 source `.hlsl` files -> `11` fxc entry variants -> `33` generated files in `build/win/generated/shaders` (`.cso`, `.asm`, `.fxc.h`) plus ImGui shader blobs. All CTest runs executed inside extracted clean source so `ExportTests` wrote only `<extracted>/build/c28-real-export`; original retained `build/c28-real-export` sha/size/`mtime_ns` mismatches = `0`.
+
+### Determinism and Release Artifacts
+
+- Binary ZIP built twice from two independent `cmake --install` Release stagings of clean-source Release build: SHA-256s `['0570c9b08f4f0181573d013abaee214c0018cdc680ce3c84d81d3121200c4899', '0570c9b08f4f0181573d013abaee214c0018cdc680ce3c84d81d3121200c4899']` (identical = `True`, sizes `63,087,987` bytes, `68` members).
+- Source ZIP built twice independently: SHA-256s `['2ea63e8bb8a2c1554add89bc9d0595a059120b14646285953bc6cf014b321591', '2ea63e8bb8a2c1554add89bc9d0595a059120b14646285953bc6cf014b321591']` (identical = `True`), and matches exact source ZIP used for the clean build/test runs. Fixed ZIP timestamp `2026-12-25 00:00:00`, `ZIP_DEFLATED` level 9, sorted paths.
+
+| Retained `build/release/` file | Size (bytes) | SHA-256 |
+|---|---:|---|
+| `build/release/SHA256SUMS.txt` | 308 | `8b34d8a5020fc42662115b4a8cbd9fa5b032f04fca6f30ccb0fb661f7bed68b1` |
+| `build/release/TheStars-0.1.0-source.zip` | 61,326,491 | `2ea63e8bb8a2c1554add89bc9d0595a059120b14646285953bc6cf014b321591` |
+| `build/release/TheStars-0.1.0-source.zip.sha256` | 92 | `efb0186052ad440fa2c64635905d55b13bd3025fd1dbb6f1b55d9296b87a9135` |
+| `build/release/TheStarsGenerator-0.1.0-win-x64-acceptance.json` | 154,755 | `6f4d82bc1477d027e27b83f54ce8f2142b170c2bda857d84301b78f6f840db71` |
+| `build/release/TheStarsGenerator-0.1.0-win-x64-acceptance.json.sha256` | 114 | `7609fe0bf4fcc8bafef0575053bf61789bfa887d947f5e0f06d8d7ca0251d2b0` |
+| `build/release/TheStarsGenerator-0.1.0-win-x64.zip` | 63,087,987 | `0570c9b08f4f0181573d013abaee214c0018cdc680ce3c84d81d3121200c4899` |
+| `build/release/TheStarsGenerator-0.1.0-win-x64.zip.sha256` | 102 | `3283555a7eeed36aa906fccac86d9d25e0dd65d1038652790a549a41873b05e8` |
+
+All `.sha256` sidecars and `SHA256SUMS.txt` entries verified against disk hashes after cleanup (`True`). Binary zip wrapper root folder: `TheStarsGenerator-0.1.0-win-x64`.
+
+### Release Install Prefix and External `find_package` Consumer Evidence
+
+- `cmake --install` Release `rc=0`. Prefix facts `{"docImagesPresent": ["export-view.png", "performance-view.png", "starfield-view.png"], "docsGuidesPresent": true, "headerCount": 21, "infrastructureExported": false, "rootReadmeIsPackageReadme": true, "targetsCmakeSha256": "374e19e0d8191cb645229ebb9c29f979644b845d5be68aa607ce2dce1e597ced"}`.
+- Verbatim `docs/INTEGRATION.md` §2 consumer against install prefix: configure `rc=0`, build `rc=0` (`warning C=0`, `errors=0`), run `rc=0`, stderr `''`, stdout `'EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144\n'`, CWD files after `[]`.
+- Installed `TheStarsGenerator --version`: `rc=0` stdout `'TheStars Generator 0.1.0\n'`; `--smoke`: `rc=0` stdout `'smoke frames=5 clientWidth=1600 clientHeight=900 minClientWidth=1024 minClientHeight=640 resizeVerified=1 skyVisible=1 stars=109400 uiVerified=1 sessionVerified=1\n'`, uses prefix `RealSky.bin` = `True`.
+- Installed `TheStarsBenchmark --version`: `rc=0` stdout `'TheStarsBenchmark 0.1.0\n'`; `--smoke`: `rc=0`, stdout `TheStarsBenchmark complete: mode=smoke scenarios=16/16 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\c41_work\install_runs\bench_smoke_out` (wall `1.113s`), `complete=True`, `referenceGrade=False`, scenarios `16`, 400k catalog path = `['C:\\Users\\Matt\\source\\repos\\TheStars\\build\\c41_work\\install_prefix\\assets\\catalogs\\hyg_v42_tycho2_400k.bin']`.
+- Installed `TheStarsGenerate`: `rc=0` stdout `Generated 50000 stars to C:\Users\Matt\source\repos\TheStars\build\c41_work\install_runs\generate_out\procedural.bin`; validate `rc=0` stdout `Validation passed: C:\Users\Matt\source\repos\TheStars\build\c41_work\install_runs\generate_out\procedural.bin (50000 stars).`; overwrite refusal `rc=1` sha unchanged `True` (sha `5254272dc180c0a41f124b15f0680d673dedb923104e3e9c3eb9861aca81c47d`); bad flag `--version` exit `rc=2`.
+
+`TheStarsMinimalD3D11` clean-CWD runs:
+
+| Catalog | rc | driver | stars | heroes | nonBg pixels | stateRestored | BMP bytes | BMP SHA-256 |
+|---|---:|---|---:|---:|---:|---|---:|---|
+| `RealSky.bin` | 0 | `HARDWARE` | 109400 | 492 | 210106 | 1 | 8,294,454 | `a243fa5b1206771ef89540f60a3fa26fb8b9820525b3e2526f882b1ec18a4287` |
+| `hyg_v42_tycho2_250k.bin` | 0 | `HARDWARE` | 250000 | 492 | 401200 | 1 | 8,294,454 | `0e73179050af7814d28924283270cfae2a1fceef663065e8d10d6689aea78e0f` |
+| `hyg_v42_tycho2_400k.bin` | 0 | `HARDWARE` | 400000 | 492 | 520554 | 1 | 8,294,454 | `33b4cd26274da234c2bdc539e27d496411ed8930a146a93bc468d67994b394ce` |
+
+### Direct Native Suite Runs (Release — all rc=0, CTest also 38/38 in Debug & Release)
+
+| Suite | Summary line from direct log |
+|---|---|
+| `CatalogTests` | `CatalogTests: all checks passed (rc=0, wall 0.01s)` |
+| `GenerationTests` | `GenerationTests: all checks passed (461805 checks) (rc=0, wall 0.61s)` |
+| `GeneratorCancellationTests` | `GeneratorCancellationTests passed: checks=13 (rc=0, wall 0.72s)` |
+| `SettingsContractTests` | `SettingsContractTests: all checks passed (44 descriptors) (rc=0, wall 0.01s)` |
+| `StrcCodecTests` | `StrcCodecTests: all 1094 checks passed (rc=0, wall 0.01s)` |
+| `StrcRepositoryTests` | `StrcRepositoryTests: all 100 checks passed (rc=0, wall 0.2s)` |
+| `JsonRepositoryTests` | `JsonRepositoryTests: all 832 checks passed (rc=0, wall 0.09s)` |
+| `SettingsSessionRepositoryTests` | `SettingsSessionRepositoryTests: all 1005 checks passed (rc=0, wall 0.12s)` |
+| `D3D11StateTests` | `D3D11StateTests: checks=162 failures=0 debugDevice=1 simulatedRemovalOnly=1 realGpuResetTriggered=0 (rc=0, wall 1.13s)` |
+| `D3D11NativeSafetyTests` | `D3D11NativeSafetyTests: checks=171 failures=0 matrixRows=42 matrixRowsFailed=0 (rc=0, wall 9.47s)` |
+| `D3D11RendererTests` | `D3D11RendererTests: checks=353 failures=0 (rc=0, wall 2.49s)` |
+| `D3D11CubemapTests` | `D3D11CubemapTests: checks=479 failures=0 debugDevice=1 simulatedRemovalOnly=1 realGpuResetTriggered=0 (rc=0, wall 3.76s)` |
+| `D3D11GpuTimerTests` | `D3D11GpuTimerTests: checks=275 failures=0 (rc=0, wall 11.15s)` |
+| `D3D11ResourceTests` | `D3D11ResourceTests: checks=368 failures=0 warpDebug=1 deviceRefBaseline=2 deviceRefFinal=2 loopMinRef=2 loopMaxRef=2 refMismatchIterations=0 typelessStageField=rollbackTypeless.rtv (rc=0, wall 0.13s)` |
+| `UiContractTests` | `UiContractTests: checks=1070 failures=0 strings=184 scales=100,125,150,200 (rc=0, wall 0.02s)` |
+| `Win32InputTests` | `Win32InputTests: all checks passed (102 checks) (rc=0, wall 0.05s)` |
+| `WicEncoderTests` | `WicEncoderTests: checks=180 failures=0 scopedMtaCom=1 rpcChangedModeRejectedCleanly=1 tempArtifacts=0 (rc=0, wall 0.81s)` |
+| `CatalogUseCaseTests` | `CatalogUseCaseTests: all 826 checks passed (rc=0, wall 0.02s)` |
+| `SessionTests` | `SessionTests: all 49 checks passed (rc=0, wall 0.01s)` |
+| `RecipeTests` | `RecipeTests: all 18 checks passed (rc=0, wall 0.01s)` |
+| `PresenterTests` | `PresenterTests: all 195 checks passed (rc=0, wall 0.02s)` |
+| `GenerationJobTests` | `GenerationJobTests passed: checks=36 (rc=0, wall 0.01s)` |
+| `ExportTests` | `ExportTests: checks=158 failures=0 (rc=0, wall 0.78s)` |
+| `BenchmarkRunnerTests` | `BenchmarkRunnerTests: checks=91 failures=0 (rc=0, wall 0.01s)` |
+
+Key verbatim log lines: `C25OverlapEnergy mode=SoftHdr eA=2.97992 eB=2.97992 eAB=5.9357 ratio=0.99595 linearMaxErr=0.000488281`; `AUDIT_MATRIX|L03-steady-render-getstats-zero-alloc-HARDWARE|PASS|renderGetStatsAllocations=0 getStats1000Allocations=0` (WARP and D04 variants also PASS); `D3D11NativeSafetyTests: checks=171 failures=0 matrixRows=42 matrixRowsFailed=0`; `D3D11ResourceTests` `deviceRefBaseline=2 deviceRefFinal=2 refMismatchIterations=0`; `D3D11GpuTimerTests` `TimingRuntimeAlloc label=HARDWARE allocationsOver200=0 deviceRefDelta=0` and WARP `0`; `deviceRemovalMode=SIMULATED_PER_INSTANCE_SEAM_NO_REAL_GPU_RESET`, `realGpuResetTriggered=0`, `removalHresultHex removed=0x887a0005 reset=0x887a0007 hung=0x887a0006`; `C23MatrixMaxErr OffLinear=7.45058e-09 AcesLinear=4.02816e-08 OffSrgb=5.21173e-08 AcesSrgb=5.97326e-08`; `C24SoftMatrixMaxErr OffLinear=0 AcesLinear=2.57595e-08 OffSrgb=6.68602e-08 AcesSrgb=7.91147e-08`; `C24GoldenHashes softOffLinear=0xd570f9f6f254a3cd softAcesSrgb=0xddac89ca0a8862b5`; `C26SeamEdges count=12 worstProfileRelDiff=0`; `C26SeamFlux centerEnergy=47.1603 seamEnergySum=47.1603 ratio=1`; `C26FinalInfoQueue corruption=0 error=0 warning=0 info=0 message=0`.
+
+### Extracted Binary ZIP Audits (external system-TEMP dir outside source checkout)
+
+- Outside checkout `True`; external temp removed after run `True`. Static summary: `zipMemberCount=68`, `diskFileCount=68`, `zipVsDiskSameSet=True`, `emptyDirCount=0`, `requiredMissing=[]`, `memberIssues=[]`, `forbiddenDiskFiles=[]`, `headerCount=21`, `builderScriptInBinaryTools=False`.
+- Binary `tools/` entries: `["tools/README.md", "tools/build_expanded_sky.py", "tools/build_real_sky.py", "tools/convert_hyg.py", "tools/thestars/__init__.py", "tools/thestars/catalog_format.py", "tools/thestars/color.py", "tools/thestars/hyg_csv.py", "tools/thestars/reports.py", "tools/validate_catalog.py"]`.
+- Assets: source `11` files vs package `11`, missing `0`, extra `0`, byte/SHA-256 mismatches `0`.
+- SHA-256 of all key data/notice asset files (identical in source and package):
+  - `assets/catalogs/RealSky.bin`: `609ab60a011b35ed70886901527f6a7fbe8cd090d43b650b9fadfa2c7337afa1`
+  - `assets/catalogs/hyg_v42_tycho2_250k.bin`: `4612ecadaec80732153d1873e79843b4500627bbfc16a648c1c8da8d5109caee`
+  - `assets/catalogs/hyg_v42_tycho2_400k.bin`: `82d4e3535d07d7aa46d205388a6a2a2bb895425f7c01577c5a7c7c29fc5a9c96`
+  - `assets/data/Tycho2_ReadMe.txt`: `c250e35676f39972e445ebe90f213baa102badecabbce993813655364ba62d18`
+  - `assets/data/hyg_v42_tycho2_400k.csv.gz`: `8d12213903a56401230b0791805b2559d885929268484f3950e07b030acc2ebe`
+  - `assets/data/hyg_v42_tycho2_NOTICE.txt`: `656ba94a14975e951c9dd56798bb284f546ac977a5c7c8a11a39a70e468615d5`
+- Links & paths: `10` `.md` files audited, `107` relative links checked, broken links/anchors `0`, source-only/absolute/drive/`.flybywire` link targets `0`, local-machine `Users/` path strings in package text files `0`. Per-file relative link counts: `{"CHANGELOG.md": 2, "README.md": 21, "THIRD_PARTY_NOTICES.md": 0, "docs/CATALOGS.md": 11, "docs/GENERATOR.md": 25, "docs/INTEGRATION.md": 15, "docs/PERFORMANCE.md": 6, "docs/VALIDATION.md": 14, "examples/MinimalD3D11/README.md": 7, "tools/README.md": 6}`.
+- Images: `docs/images/export-view.png` 89416 B `1600x900` PNG ok `True` sha-equal-source `True` sha `7def9325feabbac1c6471a5ec529e92b362d034ff3f24ebe944c9a6a8202e9e4`; `docs/images/performance-view.png` 98002 B `1600x900` PNG ok `True` sha-equal-source `True` sha `cc32c028f2a68bfcd8f1ff8ed05777068fdd52a1f44fcd0d3e906648ef1d29ae`; `docs/images/starfield-view.png` 125205 B `1600x900` PNG ok `True` sha-equal-source `True` sha `686ef88a1d525c41abff41a9e0f478fffee0f8ce0dd52280fddcffd8fdd0bb43`
+- Licenses: all checks PASS (`unqualifiedBySaOnlyClaims` = `[]`, canonical URLs `{'https://creativecommons.org/licenses/by-sa/4.0/': True, 'https://github.com/astronexus/HYG-Database': True, 'https://creativecommons.org/licenses/by-nc/3.0/igo/': True, 'https://cdsarc.cds.unistra.fr/viz-bin/cat/I/259': True}`). Notice SHA-256s: `{"CHANGELOG.md": "213ec5fde9956d0f8f4139588614de9b4ca54b0172b2d5fa954620bda86a4d76", "DATA_LICENSE.txt": "66cec151b552e41b9a776fc01818eb9e0a67bbcc2688bf7866b48806fdcc9271", "LICENSE": "b9fb949b65db63299c742aa073252724c8649d11f052c0c323bbea416b8dbd7e", "README.md": "4e10b899cb07ea561855c8420adec9ca6cbe70d46dfd4e58ae5e28004cbda32f", "THIRD_PARTY_NOTICES.md": "7024be508b9c9f0d8bde766af5c2bdac6850378cc25d124e97f8b45106e918ee"}`.
+
+### Extracted Runtime, Round-Trip, Session, AC19, Consumer, and Benchmark Raw Results
+
+
+**Generator version/smoke + generate/convert/validate** (`json`):
+
+```json
+{
+  "versionRcStdoutStderr": [
+    0,
+    "TheStars Generator 0.1.0\n",
+    ""
+  ],
+  "smokeRcStdoutStderr": [
+    0,
+    "smoke frames=5 clientWidth=1600 clientHeight=900 minClientWidth=1024 minClientHeight=640 resizeVerified=1 skyVisible=1 stars=109400 uiVerified=1 sessionVerified=1\n",
+    ""
+  ],
+  "smokeUsesExtractedRealSky": true,
+  "smokeActiveCatalogPath": "C:\\Users\\Matt\\AppData\\Local\\Temp\\thestars_c41_ext_i52khm8w\\extract\\TheStarsGenerator-0.1.0-win-x64\\assets\\catalogs\\RealSky.bin",
+  "generate": [
+    0,
+    "Generated 50000 stars to C:\\Users\\Matt\\AppData\\Local\\Temp\\thestars_c41_ext_i52khm8w\\runs\\gen\\procedural50k.bin\n"
+  ],
+  "generateValidate": [
+    0,
+    "Validation passed: C:\\Users\\Matt\\AppData\\Local\\Temp\\thestars_c41_ext_i52khm8w\\runs\\gen\\procedural50k.bin (50000 stars).\n"
+  ],
+  "overwriteRefusalRc": 1,
+  "convertRcStdout": [
+    0,
+    "Converted 400000 stars; skipped 0 rows.\nWrote C:\\Users\\Matt\\AppData\\Local\\Temp\\thestars_c41_ext_i52khm8w\\runs\\gen\\expanded500.bin (500 stars).\n"
+  ],
+  "convertValidate": [
+    0,
+    "Validation passed: C:\\Users\\Matt\\AppData\\Local\\Temp\\thestars_c41_ext_i52khm8w\\runs\\gen\\expanded500.bin (500 stars).\n"
+  ],
+  "sessionReloadGeneratedLoadedAndRc": [
+    true,
+    0,
+    ""
+  ],
+  "sessionMissingFallback": [
+    true,
+    0
+  ],
+  "inputFov": {
+    "clientSize": [
+      1600,
+      900
+    ],
+    "panelBgBefore": 268029,
+    "panelBgHidden": 7499,
+    "panelBgRestored": 268029,
+    "panelRegionXStart": 808,
+    "panelRegionBgBefore": 220221,
+    "panelRegionBgHidden": 0,
+    "panelRegionBgRestored": 220221,
+    "fovAfterWheelPlus120": 57.0,
+    "aliveBeforeClose": true,
+    "fovAfterHomeWhileUiKeyboardCapture": 57.0,
+    "camAfterHomeWhileUiKeyboardCapture": {
+      "pitchDegrees": 0.0,
+      "verticalFovDegrees": 57.0,
+      "yawDegrees": 0.0
+    },
+    "aliveBeforeHomeBlockedClose": true,
+    "fovAfterViewportClickHome": 60.0,
+    "camAfterViewportClickHome": {
+      "pitchDegrees": 0.0,
+      "verticalFovDegrees": 60.0,
+      "yawDegrees": 0.0
+    },
+    "aliveBeforeViewportHomeClose": true
+  },
+  "inputRmb": {
+    "cameraAfterRmbDrag": {
+      "pitchDegrees": -5.0,
+      "verticalFovDegrees": 60.0,
+      "yawDegrees": 12.5
+    }
+  },
+  "inputEsc": {
+    "cameraAfterEscDragMove": {
+      "pitchDegrees": 0.0,
+      "verticalFovDegrees": 60.0,
+      "yawDegrees": 0.0
+    },
+    "aliveAfterEsc": true
+  }
+}
+```
+
+
+**Extracted external find_package consumer** (`json`):
+
+```json
+{
+  "configureRc": 0,
+  "buildRc": 0,
+  "buildWarningC": 0,
+  "run": {
+    "cmd": [
+      "C:\\Users\\Matt\\AppData\\Local\\Temp\\thestars_c41_ext_i52khm8w\\consumer_build\\Release\\external_consumer.exe"
+    ],
+    "rc": 0,
+    "wallSeconds": 1.572,
+    "stdout": "EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144\n",
+    "stderr": ""
+  },
+  "cwdFilesAfter": []
+}
+```
+
+
+**Extracted benchmark smoke/version summary** (`json`):
+
+```json
+{
+  "version": [
+    0,
+    "TheStarsBenchmark 0.1.0\n"
+  ],
+  "smokeRcStdout": [
+    0,
+    "TheStarsBenchmark complete: mode=smoke scenarios=16/16 referenceGrade=0 outputDir=C:\\Users\\Matt\\AppData\\Local\\Temp\\thestars_c41_ext_i52khm8w\\runs\\bench_smoke"
+  ],
+  "smokeCompleteRefScenarios": [
+    true,
+    false,
+    16
+  ],
+  "smokeUsesExtracted400k": true,
+  "fullRcStdout": [
+    0,
+    "TheStarsBenchmark complete: mode=full scenarios=32/32 referenceGrade=1 outputDir=C:\\Users\\Matt\\AppData\\Local\\Temp\\thestars_c41_ext_i52khm8w\\runs\\bench_full"
+  ],
+  "fullUsesExtracted400k": true,
+  "fullReportFiles": [
+    "benchmark_report.json",
+    "benchmark_report.md",
+    "benchmark_summary.csv",
+    "environment.json"
+  ]
+}
+```
+
+Full hardware reference run executed from extracted binary ZIP (independent repeat run into external temp dir, `rc=0`, `complete=True`, `referenceGrade=True`, `generatedUtcIso=2026-12-26T02:08:17Z`, all 32 scenarios `120` frame and `120` GPU samples): env `Windows 11 10.0.22631`, `AMD Ryzen 5 3600 6-Core Processor`, `AMD Radeon RX 6750 XT`, driver `32.0.21045.29003`, `Release`.
+
+| Scenario ID | Resolution | Catalog | Stars | Frame mean ms | FPS (1000/mean) | GPU total mean ms | Counts |
+|---|---|---|---:|---:|---:|---:|---|
+| `1920x1080_proc50k_classic_legacy` | 1920x1080 | `proc50k` | 50,000 | 0.1880 | 5348.3 | 0.1229 | 120/120 |
+| `1920x1080_proc50k_classic_angular` | 1920x1080 | `proc50k` | 50,000 | 0.1885 | 5367.6 | 0.1183 | 120/120 |
+| `1920x1080_proc50k_softhdr_legacy` | 1920x1080 | `proc50k` | 50,000 | 0.2997 | 3353.9 | 0.2206 | 120/120 |
+| `1920x1080_proc50k_softhdr_angular` | 1920x1080 | `proc50k` | 50,000 | 0.3036 | 3317.1 | 0.2230 | 120/120 |
+| `1920x1080_proc100k_classic_legacy` | 1920x1080 | `proc100k` | 100,000 | 0.2676 | 3951.6 | 0.2000 | 120/120 |
+| `1920x1080_proc100k_classic_angular` | 1920x1080 | `proc100k` | 100,000 | 0.2435 | 4141.6 | 0.1726 | 120/120 |
+| `1920x1080_proc100k_softhdr_legacy` | 1920x1080 | `proc100k` | 100,000 | 0.3485 | 2876.4 | 0.2776 | 120/120 |
+| `1920x1080_proc100k_softhdr_angular` | 1920x1080 | `proc100k` | 100,000 | 0.3515 | 2861.4 | 0.2778 | 120/120 |
+| `1920x1080_proc500k_classic_legacy` | 1920x1080 | `proc500k` | 500,000 | 0.6839 | 1466.1 | 0.6088 | 120/120 |
+| `1920x1080_proc500k_classic_angular` | 1920x1080 | `proc500k` | 500,000 | 0.6844 | 1465.0 | 0.6079 | 120/120 |
+| `1920x1080_proc500k_softhdr_legacy` | 1920x1080 | `proc500k` | 500,000 | 0.7975 | 1256.9 | 0.7180 | 120/120 |
+| `1920x1080_proc500k_softhdr_angular` | 1920x1080 | `proc500k` | 500,000 | 0.7980 | 1255.8 | 0.7181 | 120/120 |
+| `1920x1080_bundled400k_classic_legacy` | 1920x1080 | `bundled400k` | 400,000 | 0.5729 | 1749.4 | 0.5004 | 120/120 |
+| `1920x1080_bundled400k_classic_angular` | 1920x1080 | `bundled400k` | 400,000 | 0.5816 | 1724.4 | 0.4995 | 120/120 |
+| `1920x1080_bundled400k_softhdr_legacy` | 1920x1080 | `bundled400k` | 400,000 | 0.6892 | 1458.1 | 0.6095 | 120/120 |
+| `1920x1080_bundled400k_softhdr_angular` | 1920x1080 | `bundled400k` | 400,000 | 0.6829 | 1467.7 | 0.6043 | 120/120 |
+| `3840x2160_proc50k_classic_legacy` | 3840x2160 | `proc50k` | 50,000 | 0.4001 | 2510.2 | 0.2922 | 120/120 |
+| `3840x2160_proc50k_classic_angular` | 3840x2160 | `proc50k` | 50,000 | 0.4050 | 2485.9 | 0.2951 | 120/120 |
+| `3840x2160_proc50k_softhdr_legacy` | 3840x2160 | `proc50k` | 50,000 | 0.7556 | 1326.5 | 0.6443 | 120/120 |
+| `3840x2160_proc50k_softhdr_angular` | 3840x2160 | `proc50k` | 50,000 | 0.7524 | 1331.9 | 0.6421 | 120/120 |
+| `3840x2160_proc100k_classic_legacy` | 3840x2160 | `proc100k` | 100,000 | 0.4558 | 2200.8 | 0.3482 | 120/120 |
+| `3840x2160_proc100k_classic_angular` | 3840x2160 | `proc100k` | 100,000 | 0.4600 | 2184.5 | 0.3504 | 120/120 |
+| `3840x2160_proc100k_softhdr_legacy` | 3840x2160 | `proc100k` | 100,000 | 0.8132 | 1232.9 | 0.6990 | 120/120 |
+| `3840x2160_proc100k_softhdr_angular` | 3840x2160 | `proc100k` | 100,000 | 0.8109 | 1236.0 | 0.6979 | 120/120 |
+| `3840x2160_proc500k_classic_legacy` | 3840x2160 | `proc500k` | 500,000 | 0.9010 | 1112.8 | 0.7872 | 120/120 |
+| `3840x2160_proc500k_classic_angular` | 3840x2160 | `proc500k` | 500,000 | 0.9038 | 1109.5 | 0.7861 | 120/120 |
+| `3840x2160_proc500k_softhdr_legacy` | 3840x2160 | `proc500k` | 500,000 | 1.2542 | 798.4 | 1.1315 | 120/120 |
+| `3840x2160_proc500k_softhdr_angular` | 3840x2160 | `proc500k` | 500,000 | 1.2516 | 800.4 | 1.1335 | 120/120 |
+| `3840x2160_bundled400k_classic_legacy` | 3840x2160 | `bundled400k` | 400,000 | 0.7929 | 1265.0 | 0.6757 | 120/120 |
+| `3840x2160_bundled400k_classic_angular` | 3840x2160 | `bundled400k` | 400,000 | 0.7953 | 1260.9 | 0.6753 | 120/120 |
+| `3840x2160_bundled400k_softhdr_legacy` | 3840x2160 | `bundled400k` | 400,000 | 1.1513 | 869.8 | 1.0380 | 120/120 |
+| `3840x2160_bundled400k_softhdr_angular` | 3840x2160 | `bundled400k` | 400,000 | 1.1536 | 868.6 | 1.0394 | 120/120 |
+
+(C41 external temp benchmark report files were deleted after transcribing all 32 rows above and into acceptance JSON `benchmarks.extractedFullRun.rows` — retained C38 `build/benchmarks/` and C39 `build/native-audit/` files stay byte/mtime-identical.)
+
+### AC1–AC28 Full Evidence Matrix (28/28 PASS — full verbatim citation lists from acceptance JSON)
+
+#### AC1 — PASS
+
+Criterion: Clean checkout configures, builds, compiles all shaders, and runs tests with documented commands
+
+- Source archive TheStars-0.1.0-source.zip (SHA-256 2ea63e8bb8a2c1554add89bc9d0595a059120b14646285953bc6cf014b321591, 293 members, 0 .flybywire/active entries, .flybywire/finished/ present) extracted to clean temp dir and configured offline via preset windows-msvc with FETCHCONTENT_FULLY_DISCONNECTED=ON and local pinned _deps source overrides (imgui 1ddd7ee13d12cf2663ca175141e38398fab39711, nlohmann_json 55f93686c01528224f448c19128836e7df245f72); configure rc=0 wall=10.45s.
+- Debug full build rc=0 wall=53.7s errors=0 warningC=0; Release full build rc=0 wall=70.26s errors=0 warningC=0.
+- Shader compilation via fxc 10.0.26100.0: 9 reusable HLSL source files -> 33 generated shader artifacts in build/win/generated/shaders (.cso, .asm, .fxc.h for 11 shader entry variants) plus precompiled ImGui DX11 blobs; D3D11 renderer/gpu tests load compiled blobs and pass.
+- Full CTest Debug: 38/38 PASS (100% tests passed, 0 failed out of 38), wall=195.35s; Release: 38/38 PASS, wall=98.01s. Python.Smoke runs 131 Python unittest methods (standalone re-run: testsRun=131, success=True, 'Ran 131 tests' OK).
+- Because all CTest runs executed inside extracted clean source (baked THESTARS_SOURCE_DIR pointed to extracted source), ExportTests wrote only <clean-src>/build/c28-real-export; original retained build/c28-real-export sha256/size/mtime mismatches = 0.
+
+#### AC2 — PASS
+
+Criterion: Core contains no Windows, D3D11, ImGui, JSON-library, KSP, or Unity dependency
+
+- Include audit over 43 Core source/header files (src/Core and include/TheStars/Core) for windows/d3d11/d3dcompiler/dxgi/imgui/nlohmann/KSP/Unity includes -> 0 hits.
+- CMakeLists.txt target_link_libraries(TheStarsCore ...) absent (True); installed TheStarsTargets.cmake add_library(TheStars::Core STATIC IMPORTED) has only INTERFACE_COMPILE_FEATURES cxx_std_20 and INTERFACE_INCLUDE_DIRECTORIES (${_IMPORT_PREFIX}/include), no INTERFACE_LINK_LIBRARIES (True).
+- All 9 Core.* native test suites link only TheStars::Core (tests/CMakeLists.txt:196) and PASS in CTest Debug and Release.
+- External find_package consumer linking only TheStars::Core and TheStars::D3D11 built and ran cleanly against install prefix and extracted binary ZIP (0 warnings C, exact stdout, 0 files left in CWD).
+
+#### AC3 — PASS
+
+Criterion: `STRC` v4/v5/v6 golden files decode correctly; v6 output round-trips all representable fields
+
+- Infrastructure.StrcCodecTests CTest PASS in Debug & Release; direct Release run 1094 checks, 0 failures (golden minimal_v4.bin, minimal_v5.bin, minimal_v6.bin decode; v6 writer round-trip of all representable STRC v6 fields).
+- Infrastructure.StrcRepositoryTests CTest PASS both configs; direct Release 100 checks, 0 failures.
+- Representable scope documented honestly: STRC v6 omits 22 generation recipe fields, RecipeVersion, and runtime CatalogId; full generation recipe round-trips via JSON recipe sidecar (verified in ExportTests recipeRoundTrip=1 and RecipeTests 18 checks); details in docs/CATALOGS.md.
+
+#### AC4 — PASS
+
+Criterion: Truncated, oversized, invalid-version, non-finite, malformed UTF-8, and invalid-direction inputs fail without partial publication
+
+- Infrastructure.StrcCodecTests (1094 checks, 0 failures) CheckDecodeFailure cases: STRC magic, version ('STRC version must be 4, 5, or 6'), flags, negative star count, truncated file size, trailing bytes, malformed UTF-8 display_name, non-unit/non-finite directions, non-finite values, hero count mismatch.
+- Infrastructure.StrcRepositoryTests (100 checks) and Core.CatalogTests (CatalogValidator field checks) pass in Debug & Release; Python test_catalog_format (36 tests) and test_validate_catalog (7 tests) pass inside Python.Smoke and standalone 131/131 run.
+- CLI.TheStarsGenerate script (CTest PASS both configs) verifies missing recipe, broken JSON, schemaVersion=2, missing parent dir all exit non-zero (1) and leave no partial output file (not missing_out.exists()).
+
+#### AC5 — PASS
+
+Criterion: Synthetic HYG CSV conversion produces exact expected records and accepted/rejected diagnostics
+
+- tests/Python.Tests/test_hyg_csv.py (20 methods) and test_convert_hyg.py (26 methods) all pass inside Python.Smoke CTest in both Debug & Release and in standalone discovery run (131 tests, OK).
+- Exact record tests: test_fixture_exists_and_is_synthetic_labeled (tests/data/synthetic_stars.csv synthetic label), test_golden_star_fields_and_mappings, test_lenient_counts_and_structured_diagnostics.
+- Exact diagnostics/strings: test_exact_approved_strings, test_format_conversion_report_exact_two_lines, test_strict_failure_stderr_and_no_output_or_temps, test_argparse_usage_errors_exit_2 (approved Section 7 CLI strings bound by exact constant text also verified by test_doc_audit.py).
+
+#### AC6 — PASS
+
+Criterion: Strict/non-strict CSV behavior, Sol filtering, distance filtering, Y flip, magnitude sorting, and hero flags match the contract
+
+- test_hyg_csv.py passing methods: test_strict_mode_raises_first_invalid_row, test_domain_filters_never_raise_in_strict_mode (Sol and dist>=100000 pc domain filters never raise even in strict mode), test_strict_stops_at_first_invalid_and_lenient_continues (strict vs lenient behavior), test_golden_star_fields_and_mappings (Y flip, spectral/magnitude/color mappings).
+- test_convert_hyg.py passing methods: test_stable_brightest_first_sorting_with_ties, test_limit_after_sort_and_preserve_counts (brightest-first ascending apparent magnitude sort with stable ties and post-sort limit).
+- Bundled catalog hero flags verified by MinimalD3D11/direct renderer runs: heroes=492 on RealSky (109,400 stars), expanded 250k (250,000 stars), and expanded 400k (400,000 stars).
+
+#### AC7 — PASS
+
+Criterion: Repeated generation from the same complete recipe/version produces identical canonical records
+
+- Core.GenerationTests CTest PASS both configs; direct Release run: 461805 checks (GenerationTests: all checks passed (461805 checks)).
+- CLI.TheStarsGenerate CTest PASS in Debug and Release: tests/CMakeLists.txt script generates from default.recipe.json in two separate clean process runs plus --overwrite run and asserts SHA-256 sha1 == sha2 (byte-identical 50,000-star STRC v6 output across clean processes, hero_count=128, flags=6).
+- Python determinism: test_convert_hyg.py test_api_rotation_and_date_metadata_for_c13_and_reproducible_bytes PASS; C41 install/extracted TheStarsGenerate runs generated 50,000-star catalog (install run sha256 5254272dc180c0a41f124b15f0680d673dedb923104e3e9c3eb9861aca81c47d).
+
+#### AC8 — PASS
+
+Criterion: Different seeds/recipes produce expected controlled changes; stale worker results never publish
+
+- Core.GenerationTests (461,805 checks, 0 failures) and Core.RandomTests pass in Debug & Release covering seed/recipe parameter sensitivity and canonical outputs.
+- Core.GeneratorCancellationTests direct run 13 checks passed (cancelLatencyMs ~0.09 ms measured), CTest PASS both configs; Application.GenerationJobTests (36 checks) PASS both configs.
+- Infrastructure.GenerationExecutorTests and Infrastructure.PresenterGenerationIntegrationTests PASS in CTest Debug & Release (background worker cancellation, supersession, and stale-result suppression before publication).
+
+#### AC9 — PASS
+
+Criterion: External sample renders HYG `RealSky.bin` and both expanded 250k/400k Tycho-2 catalogs using caller device/context/camera/target without generator dependencies
+
+- TheStarsMinimalD3D11 (built from clean source Release target; links Core/D3D11/Infrastructure, zero TheStarsGenerator/Dear ImGui dependency) run from fresh empty CWD with explicit catalog + BMP args on install-prefix catalogs:
+- RealSky.bin: rc=0 driver=HARDWARE stars=109400 heroes=492 nonBackgroundPixels=210106 stateRestored=1 bmpBytes=8294454 sha256=a243fa5b1206771ef89540f60a3fa26fb8b9820525b3e2526f882b1ec18a4287
+- hyg_v42_tycho2_250k.bin: rc=0 driver=HARDWARE stars=250000 heroes=492 nonBackgroundPixels=401200 stateRestored=1 bmpBytes=8294454 sha256=0e73179050af7814d28924283270cfae2a1fceef663065e8d10d6689aea78e0f
+- hyg_v42_tycho2_400k.bin: rc=0 driver=HARDWARE stars=400000 heroes=492 nonBackgroundPixels=520554 stateRestored=1 bmpBytes=8294454 sha256=33b4cd26274da234c2bdc539e27d496411ed8930a146a93bc468d67994b394ce
+- MinimalD3D11 BMPs verified BM signature, 1920 x -1080 top-down 32-bit layout, exact 8,294,454 bytes, non-background pixel counts > 0, stateRestored=1. Expanded runs print CC BY-NC 3.0 IGO NonCommercial license lines.
+- Pure installed-package external find_package consumer linking ONLY TheStars::Core + TheStars::D3D11 (no Infrastructure, no generator, no ImGui): ran on install prefix and extracted ZIP -> rc=0 exact stdout 'EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144'.
+- Native D3D11RendererTests RealCatalogTest (353 checks PASS) also rendered all 3 catalogs on hardware/WARP with stateRestored=1 deterministic=1 (nonBg: RealSky 209868, 250k 401145, 400k 520493).
+
+#### AC10 — PASS
+
+Criterion: Every touched D3D11 state is restored after success and injected early failures
+
+- Infrastructure.D3D11StateTests CTest PASS Debug & Release; direct Release run 162 checks, 0 failures (caller D3D11 state snapshot restoration after success and injected early failures).
+- Infrastructure.D3D11ResourceTests direct Release 368 checks, 0 failures (D3D11ResourceTests: checks=368 failures=0 warpDebug=1 deviceRefBaseline=2 deviceRefFinal=2 loopMinRef=2 loopMaxRef=2 refMismatchIterations=0 typelessStageField=rollbackTypeless.rtv).
+- MinimalD3D11 external runs all report stateRestored=1 on RealSky/250k/400k; D3D11RendererTests state restoration checks pass (353 checks).
+
+#### AC11 — PASS
+
+Criterion: Overlapping stars retain both contributions through additive blending
+
+- Infrastructure.D3D11StateTests overlap linearity and energy-conservation checks PASS (162 checks, 0 failures in direct Release run and CTest PASS both configs).
+- Verbatim log line: C25OverlapEnergy mode=Classic eA=2.97992 eB=2.97992 eAB=5.9357 ratio=0.99595 linearMaxErr=0.000488281
+- Verbatim log line: C25OverlapEnergy mode=SoftHdr eA=2.97992 eB=2.97992 eAB=5.9357 ratio=0.99595 linearMaxErr=0.000488281
+- Asserted label in passing suite: 'overlap with positive bloom retains both star contributions (no lost energy)' (eAB >= 0.9*(eA+eB) and eAB > eA, eB) plus linear Intensity=0 overlap linearity check.
+
+#### AC12 — PASS
+
+Criterion: Angular sizing responds correctly to FOV/resolution; legacy pixel mode preserves pixel sizing
+
+- Infrastructure.D3D11RendererTests CTest PASS Debug & Release; direct Release run 353 checks, 0 failures.
+- Passing assertion labels: 'angular RMS ratio sigma(2)/sigma(1) ~ 2.0 on both paths', 'WARP GPU Legacy 0.5 px render is bit-identical across 60/20/1 deg FOV with positive finite flux', 'CPU ProjectStar default Legacy sigma is 0.5 px at 60, 20, and 1 degree FOV', 'Angular sizing remains available and broadens at 1 degree FOV unlike Legacy', fresh default SizeMode==Legacy and LegacyPixelSigma==0.5F.
+
+#### AC13 — PASS
+
+Criterion: Coordinate rotation and known bright-star positions match reference projections
+
+- Infrastructure.D3D11RendererTests (353 checks PASS both configs) passing labels: 'zero rotation identity', 'rotation order applies X then Y then Z', 'catalog rotation preserves unit length', 'measured centroid not at wrong Y-before-X projection' (rendered centroid vs reference projection comparison).
+- Core.MathTests passing labels verify EulerDegrees real-sky rotation (290.0, 0.0, 23.33) and basis/projection math; Core.CatalogTests metadata rotation defaults pass.
+- Bundled RealSky metadata rotation (290, 0, 23.33) preserved byte-identically in package assets and rendered in docs/images/starfield-view.png (sha256 686ef88a...).
+
+#### AC14 — PASS
+
+Criterion: Six cubemap faces have correct orientation, 90° FOV, dimensions, suffixes, and continuous shared edges
+
+- Infrastructure.D3D11CubemapTests CTest PASS both configs; direct Release 479 checks, 0 failures: C26FaceSize sizes 256/512/1024/2048/4096, C26SeamEdges count=12 worstProfileRelDiff=0, C26SeamFlux centerEnergy=47.1603 seamEnergySum=47.1603 ratio=1, C26ExpandedCatalog six-face non-background for 250k/400k, C26FinalInfoQueue corruption=0 error=0 warning=0.
+- Application.ExportTests CTest PASS both configs and direct 158 checks, 0 failures: six suffixes PX/NX/PY/NY/PZ/NZ, 90-degree cubemap face orientation/export, recipeRoundTrip=1, WIC decode verification.
+- Infrastructure.WicEncoderTests (180 checks, 0 failures) validates WIC PNG encoding and output integrity; Debug info-queue clean (0 error/warning messages in loops).
+
+#### AC15 — PASS
+
+Criterion: Classic and Soft HDR bloom, Off/ACES, Linear/sRGB, extinction, and dimming options follow their contracts
+
+- Infrastructure.D3D11RendererTests CTest PASS Debug & Release (direct 353 checks, 0 failures) covering Classic and Soft HDR bloom thresholds/energy, Off/ACES tonemapping, Linear/sRGB transforms, extinction, and dimming.
+- Verbatim measured lines from passing run: C23MatrixMaxErr OffLinear=7.45058e-09 AcesLinear=4.02816e-08 OffSrgb=5.21173e-08 AcesSrgb=5.97326e-08; C24SoftMatrixMaxErr OffLinear=0 AcesLinear=2.57595e-08 OffSrgb=6.68602e-08 AcesSrgb=7.91147e-08; C24SoftThreshold bloomSumAt0=9.36884 bloomSumAt008=1.90266 ratio008to0=0.203084; C24GoldenHashes softOffLinear=0xd570f9f6f254a3cd softAcesSrgb=0xddac89ca0a8862b5.
+- Core.SettingsTests and Core.SettingsContractTests (44 descriptors) PASS in Debug & Release covering render setting canonical bounds and defaults.
+
+#### AC16 — PASS
+
+Criterion: Generator restores a valid session and falls back correctly for missing/invalid session/catalog data
+
+- CTest PASS in both configs: Application.SessionTests (direct 49 checks), Infrastructure.SettingsSessionRepositoryTests (direct 1005 checks incl. invalid schema/unknown newer schema rejection), Application.PresenterTests (direct 195 checks).
+- Extracted binary ZIP --smoke sessionVerified=1 passed (rc=0, stdout exact smoke line).
+- Live extracted interactive session reload of TheStarsGenerate-produced 50k catalog: wrote generated path into isolated session.json activeCatalogPath, relaunched from external CWD, closed via WM_CLOSE -> rc=0, stderr empty, session.json activeCatalogPath still generated catalog path (loadedGeneratedCatalog=True; fallback to RealSky did not occur).
+- Missing-catalog fallback: pointed activeCatalogPath to non-existent path -> relaunch -> clean exit rc=0 -> saved activeCatalogPath equals extracted package assets/catalogs/RealSky.bin (True).
+
+#### AC17 — PASS
+
+Criterion: Catalog save/load/new/save-as/delete, read-only confirmation, recipes, and atomic writes behave correctly
+
+- CTest PASS both configs: Application.CatalogUseCaseTests (direct 826 checks — save/load/new/save-as/delete, read-only protection/confirmation flows), Infrastructure.StrcRepositoryTests (100 checks), Application.RecipeTests (18 checks), Application.PresenterTests (195 checks).
+- Infrastructure.JsonRepositoryTests (direct 832 checks) validates atomic write temp+fsync+replace behavior; Python test_convert_hyg atomic failure tests PASS: test_injected_fsync_failure_preserves_old_file_and_cleans_temp, test_injected_replace_failure_preserves_old_file_and_cleans_temp, test_overwrite_protection_preserves_existing_and_overwrite_replaces.
+- C41 TheStarsGenerate overwrite refusal verified on install prefix and extracted package (rc=1, existing output sha256 unchanged; install output sha256 5254272dc180c0a41f124b15f0680d673dedb923104e3e9c3eb9861aca81c47d). Generator native Open/Save dialog GUI buttons were covered by these suites plus Generator.ShellSmoke rather than blind pixel clicks (see residualLimitations).
+
+#### AC18 — PASS
+
+Criterion: Generator exports six valid PNGs and an optional complete recipe; failure preserves prior files
+
+- Application.ExportTests CTest PASS Debug & Release; direct Release 158 checks, 0 failures.
+- Verbatim summary: C28RealExportSummary ... faceCount=6 recipeRoundTrip=1 deterministicRepeat=1 noOverwritePreserved=1; passing labels: 'real no-overwrite refusal leaves all 7 previous files byte-identical', 'render failure preserves original Code/Field/PlatformCode', 'encode failure preserves Code/Field(overwrite)/PlatformCode', 'recipe failure preserves Code/Field/PlatformCode', 'blocker file contents unchanged'.
+- Infrastructure.WicEncoderTests (180 checks, 0 failures) verifies six PNG outputs decode as valid WIC PNG images; failure-preserves-prior-file assertions pass in ExportTests (prior file bytes compared against originalBytes).
+- Original retained build/c28-real-export 7 files sha256 and mtime_ns unchanged (0 mismatches in 35-file protected manifest check).
+
+#### AC19 — PASS
+
+Criterion: RMB look, wheel FOV, Esc, Home, F1, Ctrl+O/Ctrl+S, and ImGui capture rules work
+
+- Infrastructure.Win32InputTests CTest PASS Debug & Release; direct Release run 'Win32InputTests: all checks passed (102 checks)' covering RMB look math, wheel clamp [1,100] and 0.95 scale, Esc release, Home reset, F1 pre-capture handling, Ctrl+O/Ctrl+S pending actions and ImGui WantCaptureMouse/WantCaptureKeyboard/WantTextInput suppression.
+- Extracted --smoke VerifySmokeInputRouting gate passed (uiVerified=1 in exact smoke stdout, rc=0) — verifies RMB capture/acquire, drag 1.0/0.5 deg deltas, Esc capture release, wheel FOV 57.0 deg, Home camera reset, F1 toggle, Ctrl+O/Ctrl+S and modifier-less letter suppression.
+- Live extracted generator interactive runs (external CWD + isolated APPDATA per scenario, clean WM_CLOSE rc=0): RMB drag (600,450)->(700,490) persisted yawDegrees=12.5, pitchDegrees=-5.0 (exact 0.125 deg/px sensitivity).
+- Wheel +120 over viewport persisted verticalFovDegrees=57.0 (60 * 0.95). F1 keyboard toggle changed panel-region #161A1F pixel count 220221 -> 0 -> 220221 (full client 268029 -> 7499 -> 268029).
+- Esc during RMB drag released capture (camera after subsequent drag move yaw=0.0, pitch=0.0) and process stayed alive (aliveAfterEsc=True).
+- Home capture rule verified live both ways: while ImGui NavEnableKeyboard UI focus holds keyboard capture, Home is blocked per docs/GENERATOR.md §3 (FOV remains 57.0); after clicking starfield viewport to unfocus UI, Home resets FOV to 60.0 and yaw/pitch to 0.0/0.0.
+
+#### AC20 — PASS
+
+Criterion: Window/panel sizes, palette, typography, focus, DPI scaling, notifications, and error persistence match Section 6
+
+- Infrastructure.UiContractTests CTest PASS Debug & Release; direct Release run: UiContractTests: checks=1070 failures=0 strings=184 scales=100,125,150,200 (1,070 checks verifying panel default/min/max widths 380/320/520, splitter 8px, menu bar 28px, status bar 24px, min client 1024x640, palette tokens incl. Panel #161A1F and accent #9ACD32, Segoe UI 16px typography, UI scale 100/125/150/200%, focus/toast/modal/error strings, 184 string IDs, and absence of starfield enable toggle).
+- Generator.ShellSmoke and Generator.FolderDialogSmoke CTest PASS in both Debug and Release (window shell lifecycle, DPI/min-size behavior, folder dialog visibility); --smoke exact stdout confirms clientWidth=1600 clientHeight=900 minClientWidth=1024 minClientHeight=640 resizeVerified=1.
+- docs/images/starfield-view.png (125,205 B), performance-view.png (98,002 B), export-view.png (89,416 B) are real 1600x900 client PNG captures visually inspected in C40, byte-identical SHA-256 in extracted package (matchesSourceSha256=True for all 3).
+- Known nonblocking Section 6/7 UI display deviations (Help->Documentation opens About modal, static URL text, Export completion tab label literal {path}, error modal button label common.cancel without Retry button) are explicitly documented in docs/GENERATOR.md and left unchanged per accepted C40-D4 ruling (see residualLimitations).
+
+#### AC21 — PASS
+
+Criterion: CPU/frame/GPU/per-pass statistics are populated and export progress identifies each face
+
+- Infrastructure.D3D11GpuTimerTests CTest PASS both configs; direct Release 275 checks, 0 failures (nonblocking query validity flags, frame sequence dedup, timing on/off pixel equivalence).
+- Application.BenchmarkRunnerTests (direct 91 checks, 0 failures) and Application.ExportTests (158 checks) PASS in Debug & Release CTest.
+- ExportTests.cpp:302-308 passing labels: 'progress callback called exactly 6 times' and 'progress entry has 1-based Current, Total=6, face, and target PNG path' (ExportProgress identifies each face, 1-based index and exact PNG path).
+- Extracted package benchmark reports (32 full / 16 smoke scenarios) populate frameIntervalMs, fps, cpuSubmitMs, gpuTotalMs and passGpu per-pass statistics (passGpu present in scenario fields: ['bloomMode', 'camera', 'catalogDisplayName', 'catalogFileSizeBytes', 'catalogKey', 'catalogLoadTimeMs', 'catalogLoadTimeValid', 'catalogSourcePath', 'catalogStarCount', 'complete', 'counts', 'cpuGenerationTimeMs']...); docs/images/performance-view.png shows populated Star Splat, Bloom Prefilter, Horizontal Blur, Vertical Blur, Upscale, Composite, Frame Time, FPS, GPU Total rows (C40 visual inspection).
+
+#### AC22 — PASS
+
+Criterion: 1080p/4K and 50k/100k/500k benchmark results plus the expanded 400k Tycho-2 catalog are recorded with reference hardware
+
+- Retained C38 hardware reference report build/benchmarks/benchmark_report.json preserved byte/mtime-identical: complete=True, referenceGrade=True, scenarios=32, GPU=AMD Radeon RX 6750 XT, driver=32.0.21045.29003, generatedUtcIso=2026-12-25T22:37:32Z; build/benchmarks/smoke/ (16 scenarios) also preserved unchanged.
+- Fresh C41 benchmark executed from final extracted binary ZIP: TheStarsGenerator-0.1.0-win-x64.zip -> bin/TheStarsBenchmark.exe --full --driver hardware --output-dir <external temp dir>: rc=0, complete=True, referenceGrade=True, completed=32/32, all 32 scenarios frameIntervalMs.count=120 and gpuTotalMs.count=120 (True), generatedUtcIso=2026-12-26T02:08:17Z.
+- Coverage: resolutions [[1920, 1080], [3840, 2160]], catalog keys and star counts {'bundled400k': [400000], 'proc100k': [100000], 'proc500k': [500000], 'proc50k': [50000]} (includes expanded 400k Tycho-2 with catalogSourcePath resolved to extracted package asset). Environment: Windows 11 10.0.22631, CPU AMD Ryzen 5 3600 6-Core Processor, GPU AMD Radeon RX 6750 XT, driver 32.0.21045.29003, Release (isDebugBuild=False).
+- Full 32 scenario metric rows embedded in this acceptance report at benchmarks.extractedFullRun.rows. Temp benchmark output directories from C41 runs were deleted after transcription to avoid touching retained C38 reports (see residualLimitations). Sample first/last rows: {"id": "1920x1080_proc50k_classic_legacy", "width": 1920, "height": 1080, "catalogKey": "proc50k", "catalogStars": 50000, "bloom": "Classic", "sizeMode": "Legacy", "frameMeanMs": 0.18804500003655752, "fpsMean": 5348.348620347019, "gpuMeanMs": 0.12293291666666668, "frameCount": 120, "gpuCount": 120} | {"id": "3840x2160_bundled400k_softhdr_angular", "width": 3840, "height": 2160, "catalogKey": "bundled400k", "catalogStars": 400000, "bloom": "SoftHdr", "sizeMode": "Angular", "frameMeanMs": 1.1535800000031788, "fpsMean": 868.6288887985626, "gpuMeanMs": 1.039442833333333, "frameCount": 120, "gpuCount": 120}.
+
+#### AC23 — PASS
+
+Criterion: Device removal returns a distinct error and caller-directed recreation restores rendering
+
+- Infrastructure.D3D11StateTests CTest PASS Debug & Release and direct Release run 162 checks, 0 failures (D3D11StateTests: checks=162 failures=0 debugDevice=1 simulatedRemovalOnly=1 realGpuResetTriggered=0).
+- Passing assertion labels (D3D11StateTests.cpp:1106-1153): 'simulated removal maps to DeviceRemoved with exact injected PlatformCode HRESULT', 'DeviceRemoved latch persists after clearing simulation hook (requires recreation)', 'SetCatalog and ResizeTarget also return DeviceRemoved on removed renderer instance', 'caller-directed recreation via D3D11Renderer::Create succeeds', 'recreated instance starts with fresh default statistics (no stale state)', 'recreated instance renders after simulated removal', 'recreated instance renders bit-identical to pre-removal reference (no stale state)', 'recreated instance teardown also returns to baseline COM refcount'.
+- Distinct error codes verified in log: ErrorCode::DeviceRemoved = 13 with exact HRESULTs (removed=0x887a0005, reset=0x887a0007, hung=0x887a0006).
+- Explicit boundary: device removal tested via simulated per-instance injection seam (deviceRemovalMode=SIMULATED_PER_INSTANCE_SEAM_NO_REAL_GPU_RESET, realGpuResetTriggered=0); no physical GPU reset/TDR was triggered on the developer GPU. Generator restart-to-recover and C++ recreate path documented in docs/GENERATOR.md §11 and docs/INTEGRATION.md §7.4.
+
+#### AC24 — PASS
+
+Criterion: Partial initialization and teardown release every resource; steady-state render performs no heap allocation
+
+- Infrastructure.D3D11NativeSafetyTests CTest PASS Debug & Release; direct Release run: D3D11NativeSafetyTests: checks=171 failures=0 matrixRows=42 matrixRowsFailed=0.
+- Zero-allocation steady-state rows (all PASS in direct log): ['AUDIT_MATRIX|L03-steady-render-getstats-zero-alloc-HARDWARE|PASS|renderGetStatsAllocations=0 getStats1000Allocations=0', 'AUDIT_MATRIX|L03-steady-render-getstats-zero-alloc-HW-D04|PASS|renderGetStatsAllocations=0 getStats1000Allocations=0', 'AUDIT_MATRIX|L03-steady-render-getstats-zero-alloc-WARP-D04|PASS|renderGetStatsAllocations=0 getStats1000Allocations=0', 'AUDIT_MATRIX|L03-steady-render-getstats-zero-alloc-WARP|PASS|renderGetStatsAllocations=0 getStats1000Allocations=0'].
+- Infrastructure.D3D11ResourceTests direct run 368 checks, 0 failures: deviceRefBaseline=2 deviceRefFinal=2 refMismatchIterations=0 (partial init failure rollback and teardown COM refcounts return to baseline); D3D11GpuTimerTests TimingRuntimeAlloc HARDWARE/WARP allocationsOver200=0 deviceRefDelta=0.
+- Retained C39 native audit build/native-audit/native-audit-report.json preserved sha/mtime-identical: size=44,617 bytes, proposedM11Verdict=PASS, matrixSummary={'rowsDebug': 42, 'rowsRelease': 42, 'debugPassed': 42, 'debugFailed': 0, 'releasePassed': 42, 'releaseFailed': 0, 'invalid': 0}. C39 hardening commit 1d44f60 unchanged in C41 (0 runtime .cpp changes in C41).
+
+#### AC25 — PASS
+
+Criterion: Generator has no starfield enable/disable toggle and always renders the active catalog
+
+- UiContractTests (direct 1070 checks, strings=184) CTest PASS Debug & Release — asserts Section 7 string inventory contains no starfield enable/disable toggle ID and setting descriptors map only to approved descriptors.
+- test_doc_audit.py descriptor/UI ID checks (41 direct + 1 export.format alias + 2 internal = 44 descriptors) PASS both in standalone 9/9 run and inside Python.Smoke CTest.
+- docs/GENERATOR.md §2 explicitly documents 'there is no starfield enable/disable toggle (AC25)' and starfield always renders active catalog. Extracted generator --smoke reported skyVisible=1 stars=109400; interactive sessions rendered continuously with UI hidden via F1 (panel background dropped to 0 while viewport remained).
+
+#### AC26 — PASS
+
+Criterion: Package contains required executable/data/docs/notices and works from a clean extracted directory
+
+- Final binary archive TheStarsGenerator-0.1.0-win-x64.zip (68 members; size 63,087,987 bytes; SHA-256 0570c9b08f4f0181573d013abaee214c0018cdc680ce3c84d81d3121200c4899) extracted into a fresh system-TEMP directory outside the source checkout (outsideRepoCheckout=True). Single wrapper folder TheStarsGenerator-0.1.0-win-x64/, zip members == extracted disk file set (True), 68 files, 0 empty dirs, requiredMissing=[], forbiddenDiskFiles=[], memberIssues=[].
+- Required contents verified: bin/ 3 executables, lib/ TheStarsCore.lib+TheStarsApplication.lib+TheStarsD3D11.lib and lib/cmake/TheStars/* (Core/Application/D3D11 exported; Infrastructure NOT exported — verified in install prefix and builder precheck), 21 public headers under include/, all 11 assets/ files byte-identical SHA-256 to source (0 missing/extra/mismatches; NonCommercial 250k/400k .bin, .csv.gz, and verbatim notices deliberately included), docs/ 5 guides + docs/images/ 3 PNGs (no docs/plans, no .gitkeep), examples/MinimalD3D11/ 3 files, tools/ exactly 10 Python/README files (builder script, __pycache__, native benchmark/ excluded), root package README + LICENSE + DATA_LICENSE.txt + THIRD_PARTY_NOTICES.md + CHANGELOG.md.
+- Markdown links across all 10 .md files in extracted package: 107 relative links checked, 0 broken links/anchors, 0 links escaping package root or pointing to .flybywire/.git/drive letters, 0 local machine path strings (Users/...); per-file link counts: {"CHANGELOG.md": 2, "README.md": 21, "THIRD_PARTY_NOTICES.md": 0, "docs/CATALOGS.md": 11, "docs/GENERATOR.md": 25, "docs/INTEGRATION.md": 15, "docs/PERFORMANCE.md": 6, "docs/VALIDATION.md": 14, "examples/MinimalD3D11/README.md": 7, "tools/README.md": 6}.
+- Clean extracted runtime checks (all CWD/APPDATA/outputs in external temp dirs): generator --version/--smoke exact rc=0 (smoke activeCatalogPath == extracted RealSky.bin), interactive launch/clean close rc=0, TheStarsGenerate -> validate_catalog.py 50,000-star round-trip + overwrite refusal + exit 2 usage, Python convert_hyg.py on package .csv.gz --limit 500 -> validate pass, TheStarsBenchmark --version/--smoke (16/16, bundled400k catalogSourcePath == extracted package asset) and --full (32/32 referenceGrade=true), external find_package consumer built against extracted root with exact stdout and 0 files left in clean CWD.
+- Determinism & install prefix: two independent cmake --install stagings produced byte-identical binary ZIP SHA-256 (0570c9b08f4f0181573d013abaee214c0018cdc680ce3c84d81d3121200c4899); two independent source ZIP builds produced byte-identical SHA-256 (2ea63e8bb8a2c1554add89bc9d0595a059120b14646285953bc6cf014b321591); Release install prefix external consumer + 3 exes + MinimalD3D11 checks all PASS. External temp verification directories were removed after results were recorded into this report and IMPEDIMENTS.md (deliverables retained in build/release/).
+
+#### AC27 — PASS
+
+Criterion: HYG/CC BY-SA, MIT, and third-party notices are present in source and binary distributions
+
+- Binary extracted package license audit PASS: LICENSE MIT with 'Copyright (c) 2026 DGerry83 and TheStars contributors' (sha256 b9fb949b65db63299c742aa073252724c8649d11f052c0c323bbea416b8dbd7e); DATA_LICENSE.txt contains CC BY-SA 4.0, CC BY-NC 3.0 IGO, NonCommercial and explicit 'not cc by-sa' (sha256 66cec151b552e41b9a776fc01818eb9e0a67bbcc2688bf7866b48806fdcc9271); THIRD_PARTY_NOTICES.md contains 2 full MIT license bodies (Permission is hereby granted / THE SOFTWARE IS PROVIDED counts == 2), copyrights Omar Cornut (2014-2026) and Niels Lohmann (2013-2025) and Cinematic Shaders (2026 DGerry83), and both exact pins (sha256 7024be508b9c9f0d8bde766af5c2bdac6850378cc25d124e97f8b45106e918ee).
+- Package README.md (cmake/PackageREADME.md, sha256 4e10b899cb07ea561855c8420adec9ca6cbe70d46dfd4e58ae5e28004cbda32f) top blockquote NonCommercial banner names expanded files and NonCommercial restriction and states combined data is not CC BY-SA-only; all 4 canonical URLs present in README, DATA_LICENSE.txt and THIRD_PARTY_NOTICES.md: {"https://creativecommons.org/licenses/by-sa/4.0/": true, "https://github.com/astronexus/HYG-Database": true, "https://creativecommons.org/licenses/by-nc/3.0/igo/": true, "https://cdsarc.cds.unistra.fr/viz-bin/cat/I/259": true}.
+- Verbatim Tycho-2 notices assets/data/hyg_v42_tycho2_NOTICE.txt and assets/data/Tycho2_ReadMe.txt present and byte-identical SHA-256 to source (True, True); package assets/ byte-identical overall. Unqualified CC BY-SA-only claim count across all package .md/.txt files = 0 (enforced in test_doc_audit.py and re-verified on extracted files).
+- Source distribution audit PASS via test_doc_audit.py license methods (9/9 standalone OK and inside Python.Smoke CTest 38/38 Debug & Release) covering README.md, THIRD_PARTY_NOTICES.md, DATA_LICENSE.txt, CATALOGS.md, GENERATOR.md, and cmake/PackageREADME.md. Release install prefix also contains all notice files and package README.
+
+#### AC28 — PASS
+
+Criterion: Every approved string ID in Section 7 is defined exactly once and referenced or explicitly marked reserved for CLI/future error paths
+
+- test_doc_audit.py Section7StringInventoryAuditTests (3 methods) PASS standalone (9/9 OK) and inside Python.Smoke CTest Debug & Release (38/38 CTest): parses DESIGN_SPEC.md Section 7 (145 7.1 rows + 39 7.2 entries = 184 unique IDs) and UiStrings.cpp table -> exactly 184 rows, unique 184, identical order, exact English text 0 mismatches, UiStrings.h UiStringCount = 184, docs/VALIDATION.md 184-row inventory table matches mechanical classification exactly.
+- Exhaustive classification (test_referenced_or_reserved_classification_exhaustive): 160 'used-runtime-id' (literal string ID referenced in src/ outside UiStrings) + 16 'used-cli-constant' (exact approved text bound in named constants in tools/convert_hyg.py, tools/validate_catalog.py, tools/thestars/reports.py, module attribute values imported and checked for exact equality and active usage >=2 references) + 8 'reserved' (each with explicit reason and owner string) = 184; 0 unclassified.
+- Unknown literal TextOf/FindUiString ID audit and descriptor UiStringId resolution PASS (test_no_unknown_literal_textof_or_finduistring_ids_and_descriptors_resolve); UiContractTests direct 1,070 checks (strings=184) PASS both configs.
+
+
+### Final Post-Cleanup Preservation, Git, and Frozen-File Checks
+
+- Protected repo files verified after `build/c41_work` deletion and before deleting `build/c41_baseline_manifest.json`: `35` files -> sha256/size/`mtime_ns` mismatches `0`. Real user APPDATA exact match now: `True` (`session.json` sha `722093347ca75b9aa1e6d8722d257dde447800c25d52082b6defba5c0c40fbe2` mtime `1798224615848274900`, `settings.json` sha `bbd0e9602e736af4b8d0f4e5ec406f9dffe132a232a0b6794d8811529292c43a` mtime `1798224615841785800`); `Documents/TheStars` exists `False`.
+- Pins: `imgui` `1ddd7ee13d12cf2663ca175141e38398fab39711`, `nlohmann_json` `55f93686c01528224f448c19128836e7df245f72` (both clean). Frozen `GATES.md`/`PROGRESS_LOG.md`/`CHUNK_MAP.md` `git diff --quiet` rc `0` (`0` edits; `G12` not added to `GATES.md`). `IMPEDIMENTS.md` LF check post-append: `CRLF=0`, `CR=0` (asserted).
+- `build/` top-level now: `["benchmarks", "c28-real-export", "generator-validation", "native-audit", "release", "renderer-validation", "windows-msvc"]`; `build/c41_work`, `build/c41_baseline_manifest.json`, all `build/c41_*` temp scripts and all `__pycache__` under `tools/`/`tests/` removed (`remaining caches = 0`). `build/release/` contains only the `7` deliverable/checksum files listed above (inside git-ignored `build/`).
+- `HEAD` = `6a31d35f1a4f2f9c7c8c37bf52ff212fb1edc7a2` (`c41CommitStatus = uncommitted-pending-lead-review`); `git diff --check` rc `0`; `src/`/`include/`/`shaders/` diff empty; repo private and untouched remotely. Final `git status --short`:
+
+```text
+ M .flybywire/active/2026-12-24_TheStars_Implementation/IMPEDIMENTS.md
+ M CHANGELOG.md
+ M README.md
+?? cmake/PackageREADME.md
+ M cmake/packaging.cmake
+ M docs/CATALOGS.md
+ M docs/GENERATOR.md
+ M docs/INTEGRATION.md
+ M docs/VALIDATION.md
+ M examples/MinimalD3D11/README.md
+ M tests/Python.Tests/test_doc_audit.py
+ M tools/README.md
+?? tools/build_release_package.py
+```
+
+### Exact Extracted-Package User Commands
+
+PowerShell (`python` on `PATH` = Python 3.11+ for Python tool lines; native exes need no Python):
+
+```powershell
+$Zip = 'C:\Users\Matt\source\repos\TheStars\build\release\TheStarsGenerator-0.1.0-win-x64.zip'
+$ExtractBase = Join-Path $env:TEMP 'thestars_extract_demo'
+Expand-Archive -LiteralPath $Zip -DestinationPath $ExtractBase -Force
+$Pkg = Join-Path $ExtractBase 'TheStarsGenerator-0.1.0-win-x64'
+$Out = Join-Path $env:TEMP ('thestars_c41_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $Out | Out-Null
+
+& "$Pkg\bin\TheStarsGenerator.exe" --version
+$env:THESTARS_SMOKE_APPDATA_DIR = Join-Path $Out 'smoke_appdata'
+$env:THESTARS_PREVIEW_BMP_PATH = Join-Path $Out 'preview.bmp'
+$env:THESTARS_SMOKE_METRICS_PATH = Join-Path $Out 'metrics.json'
+& "$Pkg\bin\TheStarsGenerator.exe" --smoke
+Remove-Item Env:THESTARS_SMOKE_APPDATA_DIR, Env:THESTARS_PREVIEW_BMP_PATH, Env:THESTARS_SMOKE_METRICS_PATH
+
+# Interactive generator (isolated APPDATA; close window normally to persist):
+$env:APPDATA = Join-Path $Out 'interactive_appdata'
+New-Item -ItemType Directory -Path $env:APPDATA -Force | Out-Null
+& "$Pkg\bin\TheStarsGenerator.exe"
+Remove-Item Env:APPDATA
+
+# Catalog generation, validation, overwrite refusal, Python CSV conversion:
+Copy-Item "$Pkg\assets\config\default.recipe.json" (Join-Path $Out 'recipe.json')
+& "$Pkg\bin\TheStarsGenerate.exe" (Join-Path $Out 'recipe.json') (Join-Path $Out 'catalog.bin')
+python "$Pkg\tools\validate_catalog.py" (Join-Path $Out 'catalog.bin')
+& "$Pkg\bin\TheStarsGenerate.exe" (Join-Path $Out 'recipe.json') (Join-Path $Out 'catalog.bin')  # expected exit 1, file unchanged
+python "$Pkg\tools\convert_hyg.py" --input "$Pkg\assets\data\hyg_v42_tycho2_400k.csv.gz" --output (Join-Path $Out 'expanded500.bin') --limit 500 --name 'Package CSV Smoke'
+python "$Pkg\tools\validate_catalog.py" (Join-Path $Out 'expanded500.bin')
+
+# Benchmarks:
+& "$Pkg\bin\TheStarsBenchmark.exe" --version
+& "$Pkg\bin\TheStarsBenchmark.exe" --smoke --driver hardware --output-dir (Join-Path $Out 'bench_smoke')
+& "$Pkg\bin\TheStarsBenchmark.exe" --full --driver hardware --output-dir (Join-Path $Out 'bench_full')
+```
+
+Git Bash equivalent (run from any clean directory outside the package):
+
+```bash
+PKG="<extract-base>/TheStarsGenerator-0.1.0-win-x64"
+OUT="$(mktemp -d)"
+cd "$OUT"
+"$PKG/bin/TheStarsGenerator.exe" --version
+THESTARS_SMOKE_APPDATA_DIR="$OUT/smoke_appdata" THESTARS_PREVIEW_BMP_PATH="$OUT/preview.bmp" THESTARS_SMOKE_METRICS_PATH="$OUT/metrics.json" "$PKG/bin/TheStarsGenerator.exe" --smoke
+APPDATA="$OUT/appdata" "$PKG/bin/TheStarsGenerator.exe"
+"$PKG/bin/TheStarsBenchmark.exe" --version
+"$PKG/bin/TheStarsBenchmark.exe" --smoke --driver hardware --output-dir "$OUT/bench_smoke"
+"$PKG/bin/TheStarsBenchmark.exe" --full --driver hardware --output-dir "$OUT/bench_full"
+cp "$PKG/assets/config/default.recipe.json" "$OUT/recipe.json"
+"$PKG/bin/TheStarsGenerate.exe" "$OUT/recipe.json" "$OUT/catalog.bin"
+python "$PKG/tools/validate_catalog.py" "$OUT/catalog.bin"
+python "$PKG/tools/convert_hyg.py" --input "$PKG/assets/data/hyg_v42_tycho2_400k.csv.gz" --output "$OUT/expanded500.bin" --limit 500 --name "Package CSV Smoke"
+python "$PKG/tools/validate_catalog.py" "$OUT/expanded500.bin"
+# External find_package consumer (CMakeLists.txt and main.cpp from $PKG/docs/INTEGRATION.md section 2):
+# cmake -S <consumer-src> -B <consumer-build> -G "Visual Studio 18 2026" -A x64 -DCMAKE_PREFIX_PATH="$PKG"
+# cmake --build <consumer-build> --config Release
+# <consumer-build>/Release/external_consumer.exe  # -> EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144
+```
+
+### Proposed `PROGRESS_LOG.md` C41 Row, `CHUNK_MAP.md` Change, M12 Verdict, and Residual Limitations
+
+Proposed `PROGRESS_LOG.md` row (exact 6 columns matching `PROGRESS_LOG.md:5` header `| Chunk | Status | Files Modified | Verification | Gate Verdicts | Notes |`):
+
+```text
+| C41 | Done | cmake/packaging.cmake (package README + docs/examples/tools install); cmake/PackageREADME.md; deterministic tools/build_release_package.py; CHANGELOG 0.1.0; package docs sync and test_doc_audit.py extension; release ZIPs/checksums/acceptance JSON; IMP-C41 | Clean offline extracted-source Debug/Release builds 0 errors 0 warnings C and CTest 38/38 each (195.35s/98.01s; 131 Python tests); determinism rebuild identical SHA-256 for binary and source ZIPs; Release install + verbatim find_package consumer pass; MinimalD3D11 all 3 catalogs pass; extracted ZIP links/licenses/forbidden/asset-byte checks 0 issues; generator/benchmark version/smoke/full 32/32 referenceGrade runs + Generate/convert/validate round-trip pass; AC19 input and session reload/fallback pass; 35 protected files and real APPDATA unchanged | G2: PASS; G3: PASS; G6: PASS; AC1-AC28: PASS (28/28); M11: PASS preserved; M12: PASS | No commit/push per user override; commit hash assigned by lead on commit; build/release/ retains binary ZIP, source ZIP, .sha256 sidecars, acceptance JSON, SHA256SUMS.txt |
+```
+
+Proposed `CHUNK_MAP.md` change (`M12` milestone row at `CHUNK_MAP.md:158` has 3 columns and its exit criteria text is now satisfied; `M12: PASS` recorded in `PROGRESS_LOG.md` Gate Verdicts; frozen files not edited by agent):
+
+```diff
+-| C41 | Release package and final acceptance | Integration | Packaging/build files, notices/changelog, release verification outputs | Clean package passes all 28 acceptance criteria and contains required files/notices | High | M12 | Pending |
++| C41 | Release package and final acceptance | Integration | Packaging/build files, notices/changelog, release verification outputs | Clean package passes all 28 acceptance criteria and contains required files/notices | High | M12 | Done |
+```
+- Verdicts: `G2: PASS`, `G3: PASS`, `G6: PASS`; `M11: PASS` (preserved and re-verified); `M12: PASS` (`C40`+`C41` complete and all `AC1`–`AC28` PASS; lead to review/commit and apply the frozen-file proposals above).
+- Commit ID / publication: user/parent no-commit/no-push instruction overrode `CHUNK_C41_CONTRACT.md:50-51`. `baselineCommit` and `finalHeadAtHandoff` = `6a31d35f1a4f2f9c7c8c37bf52ff212fb1edc7a2`; C41 commit SHA will be produced by lead upon committing. Repository remains private; no GitHub release published.
+
+Residual limitations:
+
+- Single machine / single physical GPU: verified on Windows 11 10.0.22631, AMD Ryzen 5 3600, AMD Radeon RX 6750 XT (driver 32.0.21045.29003) plus WARP correctness runs. Clean source archive extraction into an isolated build tree and clean binary ZIP extraction into external system-TEMP directories outside the source checkout were used as clean-room proxies; no second physical PC run was performed. Benchmark referenceGrade=true applies to this reference hardware/driver and the documented offscreen non-vsync event-sync measurement strategy, not universal FPS guarantees.
+- External https:// links were validated for canonical form and required presence (no http:// plaintext links in package Markdown), not live-fetched over the network; all relative links and #anchors were verified to exist on disk inside the extracted package.
+- No C41 git commit or push was created (user/parent override of CHUNK_C41_CONTRACT.md:50-51). Clean source ZIP was built from git ls-files (tracked + new non-ignored working-tree files) at baseline 6a31d35f1a4f2f9c7c8c37bf52ff212fb1edc7a2; lead must commit reviewed C41 changes and record the resulting C41 commit SHA and push to origin/main if authorized. Repo remains private and no GitHub release was published.
+- Source ZIP intentionally excludes .flybywire/active/ and .flybywire/knowledge/ (keeps .flybywire/finished/ for design/plan links and test_doc_audit.py SPEC_PATH); binary ZIP excludes tests/, .flybywire/, tools/build_release_package.py, docs/plans/, native C++ sources, caches, and build outputs.
+- Temporary C41 verification directories (clean source build tree, extracted package test trees, external consumer build dirs, isolated temp APPDATA dirs, and C41 fresh benchmark report output directories) were removed after transcription of all metrics into this JSON and IMPEDIMENTS.md so retained C37-C40 artifacts and build/c28-real-export stay byte- and mtime-exact. Retained in build/release/ are the two ZIPs, two per-ZIP .sha256 files, this acceptance JSON, and SHA256SUMS.txt. Full 32-scenario C41 metrics are preserved here under benchmarks.extractedFullRun.rows.
+- AC23 device-removal verification uses the simulated per-instance device-removal seam (simulatedRemovalOnly=1, realGpuResetTriggered=0) plus invalid-API failure checks; no real GPU TDR/physical device reset was triggered on the developer GPU. The generator does not recreate its renderer in-process (error.recreateRenderer string is reserved); documented generator recovery is clean restart, while C++ consumers recreate D3D11Renderer.
+- TheStarsGenerate intentionally has no --version or --smoke flag (documented CLI is TheStarsGenerate <recipe.json> <output.bin> [--overwrite], usage exit 2). Its documented recipe/validate/round-trip/overwrite-refusal/usage paths were verified per accepted C41-D4 ruling rather than adding runtime flags.
+- AC19 evidence combines native Win32InputTests (102 checks), the smoke VerifySmokeInputRouting gate (which explicitly sets ImGui capture flags false before sending Home), and live extracted interactive input for RMB drag, wheel zoom, F1 pixel-verified panel hide/restore, Esc drag-capture release, and Home after viewport click. Live Home while ImGui keyboard navigation focus holds WantCaptureKeyboard is blocked as documented in GENERATOR.md §3; users click the starfield viewport first to release UI keyboard focus. Native OS modal Open/Save/folder-picker dialog buttons and full blind GUI worker-dialog click-throughs were not driven by blind pixel clicks; they are covered by Generator.FolderDialogSmoke, Generator.ShellSmoke, PresenterTests, SessionTests, and CatalogUseCaseTests CTest suites.
+- Known nonblocking UI behaviors documented in C40 remain unchanged by design: Help -> Documentation opens About modal; About project URL is static colored text (non-clickable); Export tab completion label renders raw status.exportComplete with literal {path} twice while status bar and toast show formatted path; error modal dismiss button label is common.cancel (Cancel) with no Retry or Recreate Renderer buttons; ExportCoordinator commits files sequentially with per-file atomicity (recipe JSON last) rather than an all-6-file transaction.
+- Package structure boundaries: binary tools/ omits tests/ (tests/data/synthetic_stars.csv and Python unittest commands require source ZIP); examples/MinimalD3D11 links source-only TheStars::Infrastructure for local file loading and therefore builds in a full source tree (pure find_package consumers use TheStars::Core + TheStars::D3D11 sample in docs/INTEGRATION.md); TheStars::Infrastructure C++ APIs remain source-tree-only and are intentionally not exported by find_package.
+- Documented data/string nuances unchanged: STRC v6 stores 32-bit legacy HIP (HIP-less SourceRecordId bit-63 ordinals depend on file ordinal after first save/reload), metadata.Origin reloads as Procedural if flag set else Hyg (Legacy/Synthetic map to Hyg), 22-field generation recipe and RecipeVersion are not stored in STRC v6 (ship JSON recipe sidecar), runtime CatalogId is re-minted on load. 16 Section 7 string IDs are bound in Python CLI code by exact constant text rather than C++ string IDs and 8 reserved IDs have explicit reason/owner (AC28 PASS). Historical C37 anomaly root cause remains unconfirmed after non-reproduction; C39 native audit PASS and C39 production fixes are preserved. examples/MinimalD3D11/main.cpp failure-only diagnostic string at line ~569 still says 'C21/C22 renderer' (printed only on an unexpected check failure; left unchanged per C40-D5).

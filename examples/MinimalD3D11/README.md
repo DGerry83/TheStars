@@ -14,7 +14,9 @@ target_link_libraries(TheStarsMinimalD3D11 PRIVATE TheStars::Core TheStars::D3D1
 
 ## Build
 
-From the repository root in Git Bash (CMake from Visual Studio 18 or CMake on `PATH`):
+Distribution scope: the binary release ZIP `TheStarsGenerator-0.1.0-win-x64.zip` ships this README, `CMakeLists.txt`, and `main.cpp` under `examples/MinimalD3D11/` as reference sample sources. Because `CMakeLists.txt` links source-only `TheStars::Infrastructure` for local `STRC` file loading, building this sample with `add_subdirectory`/presets requires the full source tree (from the source archive or repository checkout). For a standalone external consumer built only against an extracted binary package (`find_package(TheStars)` with `TheStars::Core` + `TheStars::D3D11`), use the complete sample in [docs/INTEGRATION.md](../../docs/INTEGRATION.md).
+
+From the repository root (or extracted `TheStars-0.1.0-source/` source archive root) in Git Bash (CMake from Visual Studio 18 or CMake on `PATH`):
 
 ```bash
 CMAKE="/c/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
@@ -60,7 +62,7 @@ From an arbitrary empty working directory, pass absolute (or explicitly relative
 ```bash
 # Git Bash, starting from any fresh writable working directory (example under the repo's ignored build/ tree):
 mkdir -p build/minimal-clean-run-cwd && cd build/minimal-clean-run-cwd
-REPO_ROOT="C:/Users/Matt/source/repos/TheStars"
+REPO_ROOT="$(pwd)"  # run from your TheStars source checkout root
 "$REPO_ROOT/build/windows-msvc/Release/TheStarsMinimalD3D11.exe" \
   "$REPO_ROOT/assets/catalogs/RealSky.bin" \
   "$(pwd)/RealSky.bmp"

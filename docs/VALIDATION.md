@@ -25,7 +25,7 @@ Related guides: [INTEGRATION.md](INTEGRATION.md), [GENERATOR.md](GENERATOR.md), 
       -DFETCHCONTENT_SOURCE_DIR_IMGUI="<path-to-imgui-at-pinned-commit>"
     ```
     (`FETCHCONTENT_SOURCE_DIR_*` variable names uppercase by FetchContent convention — `nlohmann_json` -> `FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON`, `imgui` -> `FETCHCONTENT_SOURCE_DIR_IMGUI`; root `CMakeLists.txt` calls `thestars_acquire_nlohmann_json()` and on Windows `thestars_acquire_imgui()` unconditionally at configure time.)
-- **Git Bash flag quirk**: when passing MSVC-style `/fsanitize=address` or `/WX` flags in CMake variables from Git Bash, set `MSYS2_ARG_CONV_EXCL='*'` for configure command so MSYS does not convert `/fsanitize=...` into `C:/Program Files/Git/...` path. (`fxc.exe` manual invocations should use `-WX` or `MSYS2_ARG_CONV_EXCL='*'` because `fxc` rejects `/W0`-`/W4` — noted in `.flybywire/knowledge/ENVIRONMENT.md`.)
+- **Git Bash flag quirk**: when passing MSVC-style `/fsanitize=address` or `/WX` flags in CMake variables from Git Bash, set `MSYS2_ARG_CONV_EXCL='*'` for configure command so MSYS does not convert `/fsanitize=...` into `C:/Program Files/Git/...` path. (`fxc.exe` manual invocations should use `-WX` or `MSYS2_ARG_CONV_EXCL='*'` because `fxc` rejects `/W0`-`/W4` — verified during build environment audit.)
 
 ### 1.1 Presets (`CMakePresets.json`)
 
@@ -171,7 +171,7 @@ Full CTest also runs deterministic shell smoke (`tests/CMakeLists.txt` generated
 
 ### 5.2 Interactive control exercise during C40 verification
 
-In C40 verification, the real generator is launched with isolated temporary `APPDATA` and CWD (real user `C:\Users\Matt\AppData\Roaming\TheStars` never touched and verified unchanged by SHA-256/size/`mtime_ns`), DPI awareness set to per-monitor v2, and controlled via Win32 `ctypes` input (`SetCursorPos`/`mouse_event` or window messages) with `PrintWindow(PW_RENDERFULLCONTENT)` client captures. Documented controls exercised and evidenced in `IMPEDIMENTS.md`:
+In C40 verification, the real generator is launched with isolated temporary `APPDATA` and CWD (real user `%APPDATA%\TheStars` folder never touched and verified unchanged by SHA-256/size/`mtime_ns`), DPI awareness set to per-monitor v2, and controlled via Win32 `ctypes` input (`SetCursorPos`/`mouse_event` or window messages) with `PrintWindow(PW_RENDERFULLCONTENT)` client captures. Documented controls exercised and evidenced in `IMPEDIMENTS.md`:
 - Real-sky default rendering with Starfield panel visible (`109400` stars, `Legacy` `0.5 px` fresh default, read-only protection checkbox checked + `Unlock for Editing` button present).
 - `Performance` tab click: live `Catalog Stars 109400`, valid `Resolution`, `Frame Time`/`Frames Per Second`, `GPU Total`/pass rows on hardware or WARP (values driver-dependent), `GPU Timings` checkbox checked, `Reset Statistics` button click -> statistics reset then next frames repopulate `FrameSequence`/counts.
 - `Export` tab click: `Output Folder`, face size combo, `PNG` format combo, `Include Generation Recipe` checkbox, `Export Cubemap` button visible (export itself not run into user folders — tested only against temp output dirs in CTest/export tests).
@@ -241,11 +241,11 @@ These build-tree artifacts are retained evidence from prior chunks. They live un
 | `build/c28-real-export/` (7 files: `HYG v42 Full Catalog (Real Sky).recipe.json` and six face PNGs `..._PX.png`, `..._NX.png`, `..._PY.png`, `..._NY.png`, `..._PZ.png`, `..._NZ.png` with base `HYG v42 Full Catalog (Real Sky)` — exact base filename contains spaces) | C28 six-face real-sky export + recipe | Content is rewritten byte-identically by `ExportTests` during full CTest (`ExportTests.cpp:782`); content sha256 stays identical. C40 restores original `mtime_ns` via `os.utime` after all CTest runs and verifies protected checks `0` mismatches. |
 | `build/renderer-validation/` (3 BMPs + `validation-report.json`) | C22 `MinimalD3D11` validation outputs (`RealSky.bmp`, `hyg_v42_tycho2_250k.bmp`, `hyg_v42_tycho2_400k.bmp`, each `8,294,454` bytes) | Preserve byte-identical and mtime-identical; C40 `MinimalD3D11` runs write to temp output paths, never these paths. |
 | `assets/catalogs/*.bin` (3 binaries) and `assets/data/*` notices/gzip | Bundled and expanded catalog data + verbatim source notices | Never modified by C40. SHA-256 pinned tests verify notices and determinism. |
-| Real user `%APPDATA%/TheStars/` (`C:\Users\Matt\AppData\Roaming\TheStars\settings.json` and `session.json`) | Real developer user state | Never read for writing or overwritten: all generator/smoke runs set isolated `APPDATA` (and `THESTARS_SMOKE_APPDATA_DIR` for `--smoke`) and temp CWD. Verified before/after via SHA-256/size/`mtime_ns`. Baseline values at C40 start: `session.json` sha256 `722093347ca75b9aa1e6d8722d257dde447800c25d52082b6defba5c0c40fbe2` size `1651` `mtime_ns=1798224615848274900`; `settings.json` sha256 `bbd0e9602e736af4b8d0f4e5ec406f9dffe132a232a0b6794d8811529292c43a` size `370` `mtime_ns=1798224615841785800`. |
+| Real user `%APPDATA%/TheStars/` (`settings.json` and `session.json` inside the user's roaming app-data folder) | Real developer user state | Never read for writing or overwritten: all generator/smoke runs set isolated `APPDATA` (and `THESTARS_SMOKE_APPDATA_DIR` for `--smoke`) and temp CWD. Verified before/after via SHA-256/size/`mtime_ns`. Unchanged baseline values across C40 and C41: `session.json` sha256 `722093347ca75b9aa1e6d8722d257dde447800c25d52082b6defba5c0c40fbe2` size `1651` `mtime_ns=1798224615848274900`; `settings.json` sha256 `bbd0e9602e736af4b8d0f4e5ec406f9dffe132a232a0b6794d8811529292c43a` size `370` `mtime_ns=1798224615841785800`. |
 
-Also frozen workflow files never edited by C40: `.flybywire/active/2026-12-24_TheStars_Implementation/GATES.md`, `PROGRESS_LOG.md`, `CHUNK_MAP.md` (plus `DESIGN_SPEC.md` and `IMPLEMENTATION_PLAN.md` finished reference documents left unchanged). Raw evidence is appended only to `IMPEDIMENTS.md` (LF line endings, `CRLF = 0`).
+Also preserved across C40 and C41: historical frozen workflow gate/progress/map records in the source repository's workflow session directory (source-only workflow files, not shipped in release packages) plus `DESIGN_SPEC.md` and `IMPLEMENTATION_PLAN.md` finished reference documents. Full raw verification evidence is appended to the session evidence log in the source workflow directory.
 
-## 8. Release Install, Clean External Consumer, and Package Layout Boundary (C40 vs C41)
+## 8. Release Package, Install Tree, and Clean External Consumer
 
 ### 8.1 Verified clean-directory external `find_package` consumer procedure
 
@@ -271,19 +271,50 @@ Expected exit `0`, stderr empty, and exact deterministic stdout line `EXTERNAL_C
 - `TheStars::Infrastructure` NOT in exported targets and `nlohmann/json` / ImGui include paths not leaked into exported interface include dirs/link libs.
 - Notices `LICENSE`, `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md` present in `<temp-install-prefix>` root and containing both data licenses and full ImGui/nlohmann MIT texts.
 
-### 8.2 Package layout and AC26 boundary (left to C41 per accepted `C40-D2` / `C40-D6` / `C40-D8` rulings)
+### 8.2 Final C41 release package layout and clean-extracted verification
 
-C40 produces complete source-tree guides, notices, comments, and documentation images and verifies install-tree target/consumer behavior — **without** changing `cmake/packaging.cmake` and **without** claiming AC26 final clean-package pass or final M12 closure. Explicit items handed to C41:
+C41 completes `cmake/packaging.cmake`, package-specific `README.md`, deterministic local release archives, and clean extracted package verification for AC26, AC27, and M12. (Historical C40 install-tree audit found `14` relative link occurrences / `11` unique target paths unresolved in installed source `README.md` because `docs/` was not installed; that C40 measurement is superseded by the C41 layout below.)
 
-| Item | Current C40 / pre-C41 state | Required C41 action / verification |
-|---|---|---|
-| `docs/` in package layout | `cmake/packaging.cmake` does not install `docs/*.md` or `docs/images/*.png`. Design `DESIGN_SPEC` asset inventory lists `docs/images/*.png` and AC26 requires package contains required docs. | Decide and implement `docs/` installation (`install(DIRECTORY docs/ DESTINATION ... FILES_MATCHING PATTERN "*.md" PATTERN "*.png")` or curated guide list excluding workflow-internal `docs/plans`) and verify in staged zip. |
-| Root `README.md` relative links in package | `packaging.cmake:7` installs source `README.md` verbatim as package root `README.md`. Source `README.md` links `.flybywire/finished/...`, `AGENTS.md`, `tools/README.md`, and `docs/*.md` (relative links valid in source checkout only; C40 added an explicit note in `README.md` Documentation Guides section saying these are source-tree links). In a clean `cmake --install` prefix measured in C40 verification, `14` relative Markdown link occurrences in installed `README.md` fail to resolve on disk (`11` unique target paths: 3 `.flybywire/...` docs, `AGENTS.md`, the 5 `docs/*.md` guides, `tools/README.md`, and `examples/MinimalD3D11/README.md` — exact 14-link list recorded in `IMPEDIMENTS.md`; `docs/` directory itself is not installed). | Either install referenced targets (`docs/`, `tools/README.md` or adjusted paths) or stage a package-specific `README.md` / package-safe guide index for the zip so every relative Markdown link inside the clean extracted directory resolves. Re-run link audit **inside the clean extracted package directory** (not only source tree). |
-| Standalone zip tree vs `cmake --install` tree | Design §1.4 lists 6 entries flat at zip root (`TheStarsGenerator.exe` at root, `assets/catalogs/RealSky.bin`, 4 root docs/notices files). `cmake --install` currently uses `<prefix>/bin/TheStarsGenerator.exe` (plus `TheStarsGenerate.exe`, `TheStarsBenchmark.exe`), `assets/` full tree, `include/`, `lib/` (libs + `cmake/TheStars`), root docs. `FindBundledRealSkyPath` candidate 1 (`<exeDir>/../assets/catalogs/RealSky.bin`) handles `bin/` install layout while flat zip layout with exe at root and `assets/` beside exe matches candidate 2 (`<exeDir>/assets/...`) — both layouts resolve `RealSky.bin`. | Stage C41 standalone zip `TheStarsGenerator-<version>-win-x64.zip` deliberately (either flat layout matching §1.4 or documented `bin/` layout with README updated to match actual layout and `ResolveBundled400kPath`/benchmark catalog lookup checked). Test extraction to a **fresh non-source directory** (no build-machine source checkout path fallback available — move or copy zip outside repo so candidate 3 `THESTARS_SOURCE_DIR` fallback is absent on test machine or point to non-existent path test). |
-| AC26 clean-extracted package smoke | Not claimed in C40. | In C41 extract final zip into a clean writable directory outside source tree, run `TheStarsGenerator.exe --version` and `--smoke` (isolated `THESTARS_SMOKE_APPDATA_DIR` and CWD temp, check exact stdout and exit `0`) plus interactive launch smoke, and verify required executable/data/docs/notices present. Then mark AC26 PASS. |
-| Expanded NonCommercial Tycho-2 data in install tree | `packaging.cmake:6` installs all of `assets/`, so install trees include `hyg_v42_tycho2_250k.bin`, `hyg_v42_tycho2_400k.bin`, and `assets/data/hyg_v42_tycho2_400k.csv.gz` (CC BY-NC 3.0 IGO NonCommercial) alongside `RealSky.bin`. Docs (`README.md`, `CATALOGS.md`, `GENERATOR.md`, `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md`) explicitly state NonCommercial terms and non-CC BY-SA-only status. | For C41 decide whether standalone zip includes expanded data (keep both license sets and NonCommercial labeling if yes) or prunes expanded NonCommercial files from HYG-only package (keep `DATA_LICENSE.txt` accurate for package contents and never claim expanded files are CC BY-SA-only). Complete binary package license audit for AC27 in staged package. |
-| `AC27` scope | Source-tree notices and install-prefix notice files (`LICENSE`, `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md` with full embedded ImGui and nlohmann MIT license texts) verified in C40 (`test_doc_audit.py` + install verification). | Final staged binary zip audit in C41 (AC27 binary package check including `assets/data` verbatim notices when expanded data included). |
-| `M12` milestone | `M12` requires `C40-C41` complete (`CHUNK_MAP.md:158`, `IMPLEMENTATION_PLAN` milestone 12 row: all 28 acceptance criteria pass). | M12 closes only after C41 passes all 28 ACs and lead reviews/merges C40 and C41. C40 proposes `M12: PENDING C41`. |
+| Package property | Final C41 value and verification method |
+|---|---|
+| Archive name and wrapper | `build/release/TheStarsGenerator-0.1.0-win-x64.zip` contains one top-level wrapper folder `TheStarsGenerator-0.1.0-win-x64/` (the package root `<package-root>`). Deterministic `zipfile` output from `tools/build_release_package.py` (sorted member names, fixed timestamp `2026-12-25 00:00:00`, `ZIP_DEFLATED` level 9); byte-identical SHA-256 across independent staging rebuilds. |
+| Install / package tree | `<package-root>/bin/{TheStarsGenerator.exe,TheStarsGenerate.exe,TheStarsBenchmark.exe}`, `lib/{TheStarsCore.lib,TheStarsApplication.lib,TheStarsD3D11.lib}` + `lib/cmake/TheStars/*` (`TheStars::Core`, `TheStars::Application`, `TheStars::D3D11`, `TheStars::TheStarsGenerator` exported; `TheStars::Infrastructure` deliberately **not** exported), `include/` (21 public headers), `assets/` (all catalogs, config, expanded `.csv.gz`, verbatim notices — byte-identical SHA-256 to source `assets/`), `docs/` (5 guides + `docs/images/` 3 real PNGs; `docs/plans` and `.gitkeep` excluded), `examples/MinimalD3D11/` (3 files), `tools/` (`*.py` and `README.md`; `__pycache__`, native `benchmark/` sources, and `build_release_package.py` excluded), and root `README.md` (from `cmake/PackageREADME.md`), `LICENSE`, `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `CHANGELOG.md`. This C41 layout supersedes the older 6-entry flat zip list in design §1.4 per accepted `IMP-C41` rulings. |
+| Package README links and paths | Root `README.md` in install prefix and binary ZIP is `cmake/PackageREADME.md`. Every relative Markdown link and `#anchor` in every `.md` file inside the extracted package resolves inside `<package-root>` (0 broken links/anchors, 0 links to `.flybywire`/`.git`/absolute drive paths, 0 developer-profile machine-local path strings in package text files). Source `README.md` is kept unchanged in the source tree (its source links also pass source-tree audit). |
+| Expanded NonCommercial data | Included **deliberately** with byte-identical asset bytes (`hyg_v42_tycho2_250k.bin`, `hyg_v42_tycho2_400k.bin`, `hyg_v42_tycho2_400k.csv.gz`) and all verbatim notices. Prominent NonCommercial banner at top of package `README.md` plus `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `CATALOGS.md`, and `GENERATOR.md`. Combined data is explicitly stated to be **not CC BY-SA-only**. |
+| Executables from clean extracted ZIP | Run from external temp CWD with isolated external `APPDATA` / `THESTARS_SMOKE_APPDATA_DIR`: `bin/TheStarsGenerator.exe --version` and `--smoke` (`rc=0`, exact lines; smoke session `activeCatalogPath` points to `<package-root>/assets/catalogs/RealSky.bin`); `bin/TheStarsBenchmark.exe --version`, `--smoke` (16 scenarios into external `--output-dir`) and `--full --driver hardware` (32 scenarios, `referenceGrade=true`); `bin/TheStarsGenerate.exe assets/config/default.recipe.json <external-out.bin>` -> `python tools/validate_catalog.py <external-out.bin>` round-trip, `--overwrite` refusal, and bad-arg usage exit `2` check. |
+| Package-runnable Python tools | Python 3.11+ stdlib `tools/convert_hyg.py` converts package `assets/data/hyg_v42_tycho2_400k.csv.gz` with `--limit 500` to an external temp `.bin` and `tools/validate_catalog.py` validates it (`rc=0`) — no `tests/` or network needed. |
+| License audit (AC27 source + binary) | Source tree, Release install prefix, and final extracted binary ZIP all carry `LICENSE` (MIT), `DATA_LICENSE.txt`, `THIRD_PARTY_NOTICES.md` (full Dear ImGui and nlohmann/json MIT license bodies, both pins, Cinematic Shaders MIT credit), and `assets/data` Tycho-2 notices; canonical CC BY-SA 4.0 and CC BY-NC 3.0 IGO URLs verified; `0` positive HYG-only license claims for combined data. |
+| Milestone M12 | `M12` requires `C40`–`C41` complete and all 28 acceptance criteria (`AC1`–`AC28`) passing. C41 builds the 28-row evidence matrix from clean offline source-archive Debug/Release CTest results, install/external consumer runs, and clean extracted package checks; lead reviews and applies final `PROGRESS_LOG.md` / `CHUNK_MAP.md` closure. |
+
+Exact C41 extracted-package verification commands (run from a clean external working directory with `<extract-base>` pointing outside any source checkout; binary executables are self-contained and need no Python, while the Python CLI checks need Python 3.11+ on `PATH`):
+
+```bash
+unzip -q build/release/TheStarsGenerator-0.1.0-win-x64.zip -d "<extract-base>"
+PKG="<extract-base>/TheStarsGenerator-0.1.0-win-x64"
+OUT="$(mktemp -d)"
+
+(cd "$OUT" && "$PKG/bin/TheStarsGenerator.exe" --version)
+(cd "$OUT" && THESTARS_SMOKE_APPDATA_DIR="$OUT/smoke_appdata" \
+  THESTARS_PREVIEW_BMP_PATH="$OUT/preview.bmp" \
+  THESTARS_SMOKE_METRICS_PATH="$OUT/metrics.json" \
+  "$PKG/bin/TheStarsGenerator.exe" --smoke)
+
+(cd "$OUT" && "$PKG/bin/TheStarsBenchmark.exe" --version)
+(cd "$OUT" && "$PKG/bin/TheStarsBenchmark.exe" --smoke --driver hardware --output-dir "$OUT/bench_smoke")
+
+cp "$PKG/assets/config/default.recipe.json" "$OUT/recipe.json"
+(cd "$OUT" && "$PKG/bin/TheStarsGenerate.exe" "$OUT/recipe.json" "$OUT/generated.bin")
+(cd "$OUT" && python "$PKG/tools/validate_catalog.py" "$OUT/generated.bin")
+(cd "$OUT" && python "$PKG/tools/convert_hyg.py" \
+  --input "$PKG/assets/data/hyg_v42_tycho2_400k.csv.gz" \
+  --output "$OUT/expanded500.bin" --limit 500 --name "Extracted Expanded Smoke")
+(cd "$OUT" && python "$PKG/tools/validate_catalog.py" "$OUT/expanded500.bin")
+
+(cd "$OUT" && "$PKG/bin/TheStarsBenchmark.exe" --full --driver hardware --output-dir "$OUT/bench_full")
+rm -rf "$OUT"
+```
+
+For an external `find_package` consumer against the extracted ZIP, use the §8.1 steps 2–3 with `-DCMAKE_PREFIX_PATH="<package-root>"` (skip step 1 since `<package-root>` is already the installed tree). Expected external consumer stdout remains exact `EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144` with exit `0`. Full measured C41 outputs, SHA-256 hashes, and the AC1–AC28 matrix are recorded in `build/release/TheStarsGenerator-0.1.0-win-x64-acceptance.json` (local build output; retained beside the ZIP).
 
 ## Section 7 string inventory and audit
 

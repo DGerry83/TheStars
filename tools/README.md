@@ -2,7 +2,9 @@
 
 See [docs/CATALOGS.md](../docs/CATALOGS.md) for the full `STRC` v4–v6 binary layout, catalog asset metadata table, procedural recipe rules, and HYG vs Tycho-2 data licensing details. See [docs/PERFORMANCE.md](../docs/PERFORMANCE.md) for full benchmark timing definitions and reference measurements.
 
-Standard-library Python 3.11+ tools for converting HYG v42 CSV into checked `STRC` catalogs and validating catalog files. No third-party packages, network downloads, or fixed input paths are used by the tools. Run commands from the repository root (use `PYTHONPATH=tools` when importing `thestars` modules directly from Python).
+Standard-library Python 3.11+ tools for converting HYG v42 CSV into checked `STRC` catalogs and validating catalog files. No third-party packages, network downloads, or fixed input paths are used by the tools.
+
+**Where commands run**: every Python CLI in this directory also ships inside the binary release ZIP `TheStarsGenerator-0.1.0-win-x64.zip` under `TheStarsGenerator-0.1.0-win-x64/tools/` (alongside this README and `thestars/` modules). In the extracted binary package run `python tools/...` from the package root and write `--output` files to an external writable directory outside the package (create parent directories first, since `convert_hyg.py` requires an existing output parent). Commands below referencing `tests/data/`, `python -m unittest`, CMake presets, or `build_release_package.py` apply to a **source checkout / extracted source archive** (`TheStars-0.1.0-source.zip`) — `tests/` and the release ZIP builder script are intentionally not shipped in the binary ZIP. Use `PYTHONPATH=tools` when importing `thestars` modules directly from Python.
 
 ## Scripts
 
@@ -39,11 +41,21 @@ python tools/convert_hyg.py --input tests/data/synthetic_stars.csv --output buil
 python tools/validate_catalog.py build/doc_synthetic_limit2.bin
 ```
 
-Local developer example with an explicit local HYG v42 CSV path (limited brightest 10,000 stars; substitute your own HYG CSV path on other machines):
+Example with an explicit local HYG v42 CSV path (limited brightest 10,000 stars; substitute your own HYG CSV path and create the output parent directory first — works in both source checkout and binary package):
 
 ```bash
-python tools/convert_hyg.py --input C:/Users/Matt/source/repos/CinematicShaders/HipparcosData/hyg_v42csv/hyg_v42.csv --output build/doc_real_limit10000.bin --limit 10000
-python tools/validate_catalog.py build/doc_real_limit10000.bin
+mkdir -p /tmp/thestars_tools_out
+python tools/convert_hyg.py --input path/to/hyg_v42.csv --output /tmp/thestars_tools_out/real_limit10000.bin --limit 10000
+python tools/validate_catalog.py /tmp/thestars_tools_out/real_limit10000.bin
+```
+
+Binary-package-only round-trip check (uses only files inside the extracted binary package — bundled expanded `.csv.gz` — plus an external temp output directory):
+
+```bash
+TMP_PKG_OUT="$(mktemp -d)"
+python tools/convert_hyg.py --input assets/data/hyg_v42_tycho2_400k.csv.gz --output "$TMP_PKG_OUT/expanded_limit500.bin" --limit 500 --name "Expanded Package Smoke"
+python tools/validate_catalog.py "$TMP_PKG_OUT/expanded_limit500.bin"
+rm -rf "$TMP_PKG_OUT"
 ```
 
 Remove temporary outputs after checking:
@@ -116,10 +128,10 @@ Generic form:
 python tools/build_real_sky.py --input path/to/hyg_v42.csv --output assets/catalogs/RealSky.bin --overwrite
 ```
 
-Local developer literal command:
+Explicit CSV command (source checkout asset rebuild; substitute your local HYG v42 CSV path — do not run with `--overwrite` against bundled package assets unless intentionally rebuilding an asset from its source CSV):
 
 ```bash
-python tools/build_real_sky.py --input C:/Users/Matt/source/repos/CinematicShaders/HipparcosData/hyg_v42csv/hyg_v42.csv --output assets/catalogs/RealSky.bin --overwrite
+python tools/build_real_sky.py --input path/to/hyg_v42.csv --output assets/catalogs/RealSky.bin --overwrite
 ```
 
 Validate the generated asset:
@@ -130,9 +142,11 @@ python tools/validate_catalog.py assets/catalogs/RealSky.bin
 
 Expected full-asset properties: `109,400` stars, `492` heroes, `5,251,456` bytes, `STRC` version `6`, flags `3` (`ReadOnly` + `HasCustomName`, not procedural), rotation `(290, 0, 23.33)` degrees, date `2026-12-24T00:00:00Z`, and `109,400` unique canonical source IDs. Sorting is brightest-first by apparent magnitude with stable source-order tie breaking; the builder writes no subset or debug files.
 
-## Running tests and Release install check
+## Running tests and Release install check (source checkout / source archive)
 
-Python unit tests (Git Bash from repository root):
+The unit tests below live under `tests/Python.Tests/` and `tests/data/` and run in a **source checkout or extracted source archive**, not inside the binary-only ZIP.
+
+Python unit tests (Git Bash from source root):
 
 ```bash
 PYTHONPATH=tools python -m unittest discover -s tests/Python.Tests -p test_*.py
@@ -147,10 +161,16 @@ cmake --build --preset windows-msvc-release
 ctest --preset windows-msvc-release
 ```
 
-Release install (installs `assets/catalogs/RealSky.bin` plus `DATA_LICENSE.txt` and `THIRD_PARTY_NOTICES.md` into the chosen prefix):
+Release install (installs `bin/` executables, `lib/` static libs and CMake config, `include/`, all `assets/`, `docs/` guides/images, `examples/MinimalD3D11/` files, `tools/` Python CLIs and this README, package-specific `README.md` from `cmake/PackageREADME.md`, and `LICENSE`/`DATA_LICENSE.txt`/`THIRD_PARTY_NOTICES.md`/`CHANGELOG.md` into the chosen prefix):
 
 ```bash
 cmake --install build/windows-msvc --config Release --prefix path/to/install-prefix
+```
+
+To reproduce the deterministic release binary/source ZIPs and their `.sha256` sidecars locally from a source checkout (requires a completed Release CMake build; script lives in `tools/build_release_package.py` in source only and is excluded from the binary ZIP):
+
+```bash
+python tools/build_release_package.py --cmake path/to/cmake.exe --build-dir build/windows-msvc --out-dir build/release
 ```
 
 ## Data attribution and licensing
@@ -224,7 +244,7 @@ Expanded `hyg_v42_tycho2_*` files and `hyg_v42_tycho2_400k.csv.gz` combine **HYG
 
 ### Scheduled downstream verification for expanded catalogs
 
-- **C22 (render verification / external consumer acceptance)**: must load and render both `assets/catalogs/hyg_v42_tycho2_250k.bin` and `assets/catalogs/hyg_v42_tycho2_400k.bin` in addition to `RealSky.bin` (recorded in `.flybywire/active/2026-12-24_TheStars_Implementation/EXPANDED_SKY_SCHEDULE.md` for parent application to `CHUNK_MAP.md` and future `CHUNK_C22_CONTRACT.md`).
+- **Expanded render verification (C22 external consumer acceptance)**: `TheStarsMinimalD3D11` and renderer acceptance checks load and render both `assets/catalogs/hyg_v42_tycho2_250k.bin` and `assets/catalogs/hyg_v42_tycho2_400k.bin` in addition to `RealSky.bin` (see [CATALOGS.md](../docs/CATALOGS.md) and [VALIDATION.md](../docs/VALIDATION.md)).
 - **M11 (performance / benchmark coverage, C38)**: measured benchmarks must include `assets/catalogs/hyg_v42_tycho2_400k.bin` (400,000 stars) at 1080p and 4K with reference hardware/timing reports alongside other catalog sizes.
 
 ## Native GPU benchmark CLI (`TheStarsBenchmark`)

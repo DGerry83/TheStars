@@ -6,7 +6,7 @@ The repository also contains catalog conversion tools and TheStars Generator, a 
 
 ## Current Status
 
-Implementation is in progress. TheStars Generator now launches an interactive DPI-aware Win32/D3D11/Dear ImGui window with a real-sky starfield, menu, settings/export/performance tabs, viewport navigation, catalog actions, responsive worker-backed procedural generation with cooperative cancellation and newest-request-wins supersession, synchronous six-face export, and versioned settings/session persistence. Canonical catalog/settings contracts, native STRC I/O, the HYG conversion and validation Python CLIs, and the bundled `RealSky.bin` asset are implemented and tested.
+Version 0.1.0 is packaged for Windows x64 (`TheStarsGenerator-0.1.0-win-x64.zip` plus installable CMake package). TheStars Generator launches an interactive DPI-aware Win32/D3D11/Dear ImGui window with a real-sky starfield, menu, settings/export/performance tabs, viewport navigation, catalog actions, responsive worker-backed procedural generation with cooperative cancellation and newest-request-wins supersession, synchronous six-face export, and versioned settings/session persistence. Canonical catalog/settings contracts, native STRC I/O, the HYG conversion and validation Python CLIs, and the bundled `RealSky.bin` asset are implemented and tested.
 
 - [Approved design specification](.flybywire/finished/2026-12-24_DesignSpec_TheStars/DESIGN_SPEC.md)
 - [Planning worksheet](.flybywire/finished/2026-12-24_NewProject_TheStars/PLANNING_WORKSHEET.md)
@@ -21,7 +21,7 @@ Implementation is in progress. TheStars Generator now launches an interactive DP
 - [Performance and benchmarks](docs/PERFORMANCE.md) — timing definitions, deferred query validity, benchmark commands, report schema, reference measurements.
 - [Validation and string inventory](docs/VALIDATION.md) — verification commands, retained evidence locations, and the complete 184-ID Section 7 string audit.
 
-Additional guides: [catalog tools README](tools/README.md) and [MinimalD3D11 external example README](examples/MinimalD3D11/README.md). (Links above are source-tree relative; `cmake --install` currently installs root `README.md` without `docs/` or `tools/README.md` — package guide installation is handled in C41.)
+Additional guides: [catalog tools README](tools/README.md) and [MinimalD3D11 external example README](examples/MinimalD3D11/README.md). (Links above are source-tree relative. Release `cmake --install` and `TheStarsGenerator-0.1.0-win-x64.zip` also install `docs/` guides/images, `tools/README.md` and Python catalog tools, and MinimalD3D11 example files, and install package-specific `cmake/PackageREADME.md` as root `README.md` so every package README link resolves inside the extracted package.)
 
 ## Requirements
 
