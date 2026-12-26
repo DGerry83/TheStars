@@ -18,7 +18,7 @@
 | S1 | Four-vertex triangle strip | Fresh 36-scenario A/B vs pre-S1 `1993eaf` in isolated offline build: StarSplat gain mean `+35.69%` (min `+32.34%`), total GPU mean `+19.12%`; fxc approx VS slots `177 -> 172`; pixels `36/36` bit-identical on AMD & WARP; focused `12/12` and full CTest `38/38` Debug & Release (Release after single `FolderDialogSmoke` dialog-timeout flake rerun); consumer/smoke PASS. | Done — **ACCEPT** (uncommitted for parent commit) |
 | S2 | Reduce redundant hot-shader validation | VS fxc slots `172 -> 85` (`-87`), but 5-pair interleaved timing neutral: StarSplat mean gain `+0.16%` (median `+0.04%`), total GPU mean `+0.04%`. Pixels `36/36` bit-identical on AMD & WARP; cross-binary extreme parity `12/12` cases and `6/6` invalid checks exact on AMD & WARP. Candidate added test assertion failed on finite `3.4e38` color grouping (all pre-existing tests passed); reverted 4 candidate files to `a44a1ec`, post-revert CTest `38/38` Debug & Release and consumer/smoke PASS. | Done — **REVERT** |
 | S3 | Pack GPU star records | 48B -> 28B stride verified in fxc asm and D3D11 `GetDesc`, pixels `36/36` bit-identical on AMD & WARP, candidate CTest `38/38` Debug & Release and consumer/smoke PASS. Render timing neutral (StarSplat mean `-2.93%`/median `-0.08%`, total GPU mean `+0.04%`); interleaved upload mean reductions `2.79%`/`1.12%`/`1.37%` within noise (`paired t` `1.08`–`1.20`). Reverted 5 candidate files to `9a37e33`; post-revert CTest `38/38` PASS. | Done — **REVERT** |
-| S4 | GPU visibility compaction evaluation | Pending | Pending |
+| S4 | GPU visibility compaction evaluation | Implemented single-pass `cs_5_0` append compaction + `CopyStructureCount` indirect 4-vertex strip draw inside `StarSplat` timing. Large GPU gains (5-pair interleaved StarSplat `+82.87%` mean / `+81.90%` med, total GPU `+38.53%` mean) BUT non-deterministic additive order: candidate RGBA8 repeat bit-identity `1/36` (r1v2) / `0/36` (r1v3), 6/38 CTest suites fail on both Release & Debug (full `32/38` both; export repeat bytes, cubemap/render repeat identity, timer on/off identity, 12 native pixel-identity rows, generator `reviewSelfChecks` smoke all fail). Reverted 12 tracked files + new CS source; clean S1 `40b056b` rebuilt and post-revert CTest `38/38` Debug & Release and consumer/smoke/doc audit PASS. | Done — **REVERT** |
 
 ### Gate Evidence
 
@@ -509,3 +509,192 @@ Retained S3 evidence under `build/star-splat-ab/experiments/s3/` (`343` files, `
 - `experiments/s3/upload_s3_harness.cpp` — `5,804` bytes
 - `baseline/` — fresh S1 AMD `hardware/repeat_{1,2,3}/` reports, `hardware/pixels/`, `hardware/noise_summary.json`, WARP `warp/timing/` and `warp/pixels/`, fresh-vs-retained-S1 pixel compare JSONs, `baseline_meta.json`.
 - `variant/` — S3 candidate AMD `hardware/repeat_{1,2,3}/`, `hardware/pixels/`, `hardware/noise_summary.json`, WARP `warp/timing/` and `warp/pixels/`, pixel compare JSONs vs S1 baseline.
+
+### S4 Experiment — GPU Visibility Compaction Evaluation — Raw Evidence and REVERT Verdict (2026-12-26)
+
+- S4 baseline: `HEAD` = `40b056b124f95d9ddb822e0ade1e0afdece038c4` (S1 accepted `a44a1ec`; S2/S3 reverted). No commits, no pushes, no final audit begun. Frozen `GATES.md` SHA-256 unchanged (`a3d0af83582e81340196629f4c0313c03fc7e37211bc92bbd823e738df704456`). Final post-revert `HEAD` = `40b056b124f95d9ddb822e0ade1e0afdece038c4` == `origin/main`.
+- Environment: isolated offline build tree `build/star-splat-ab/work/build` (`FETCHCONTENT_FULLY_DISCONNECTED=ON`, `_deps` pins clean: `imgui-src` `True`, `nlohmann_json-src` `True`), `fxc` `10.0.26100.0`, GPU AMD Radeon RX 6750 XT driver `32.0.21045.29003`, CPU Ryzen 5 3600. All benchmark/upload/moving/CTest/consumer/smoke runs used isolated `APPDATA` and clean CWD with `THESTARS_*` cleared (and isolated smoke env vars for `--smoke`).
+
+**Verdict: REVERT** — candidate implemented and given full A/B verification, then reverted via `git restore --source=HEAD --` of all 12 modified tracked candidate files to `40b056b124f95d9ddb822e0ade1e0afdece038c4` and deletion of new untracked `shaders/StarSplatCompact.compute.hlsl` plus cleanup of generated candidate shader artifacts.
+
+Grounds for REVERT (prompt rules applied: "Measure any additive-order numerical differences from atomic compaction; explain them and revert if they are meaningful", "Ensure ... export, and device/state tests work", "Revert if the gain does not exceed noise or complexity/correctness cost is unjustified"):
+1. **GPU timing gain is real and far beyond noise**: 5-pair interleaved AMD StarSplat pass gain mean `+82.87%` / median `+81.90%` (`gain/SE` median `478.50`), total GPU gain mean `+38.53%` / median `+47.72%` (compute and indirect draw are inside the `StarSplat` timer bracket). Non-interleaved 3-repeat A/B and moving-camera GPU pass timings agree (`+80%` to `+90%` StarSplat gain).
+2. **Atomic compaction is non-deterministic frame-to-frame and breaks documented/tested deterministic output contracts**: `AppendStructuredBuffer<uint>` hardware append order varies with thread scheduling, so overlapping Gaussian splats are blended additively (`ONE, ONE`) into the `R11G11B10_FLOAT` HDR target in different order every render. Float addition is non-associative, producing tiny additive-order LSB differences that change caller output across repeated renders of the same catalog:
+   - Candidate RGBA8 cross-repeat bit-identity on AMD: only `1/36` scenarios for repeat 1 vs repeat 2 and `0/36` for repeat 1 vs repeat 3 (raw `.rgba` SHA equal counts `r1EqR2=1`, `r1EqR3=0`, `r2EqR3=2`). Candidate vs S1 baseline bit-identical: `2/36` AMD, `23/36` WARP. Magnitudes are tiny at RGBA8 (max `2`/`255` byte on AMD, `1`/`255` on WARP; mean abs diff `~2.0e-5` byte, RMS `~0.0046` byte) but non-zero and non-deterministic.
+   - At the renderer's `R32G32B32A32_FLOAT` test target level, differences are larger and widespread: `D3D11GpuTimerTests` reported up to `diffFloats=246574` (of `3,686,400` floats) with `maxAbsDiff=0.013738` in Release (and `diffFloats=318427`, `maxAbsDiff=0.0126009` in Debug) between renders with different timing-bracket arrangements or GPU timing on vs off, and `diffFloats=8858` between two renderer instances on identical input.
+   - Consequently **6 of 38 CTest suites fail on candidate in BOTH Release and Debug** (full CTest `32/38` pass on both; focused 12 suites `6/12` pass on both): `Generator.ShellSmoke` (generator `--smoke` `reviewSelfChecks` deterministic self-check fails with rc `1`), `D3D11CubemapTests` (RealSky and expanded cubemap deterministic repeat), `D3D11GpuTimerTests` (bit-identical output with timing enabled/disabled and fake timer brackets), `D3D11NativeSafetyTests` (12 matrix rows whose pass criteria include `refPixels` exact-equality across separate renders: `B02`, `B03`, `S01` WARP/HW, `S02` WARP/HW, `S03` WARP/HW, `S04` WARP/HW, `S05` WARP/HW), `D3D11RendererTests` (3 real-catalog repeated-render bit-identity checks), and `Application.ExportTests` (repeated export byte-identical PNGs and no-overwrite byte-identity fail: `deterministicRepeat=0 noOverwritePreserved=0`). Note: within these same tests, state restoration, rollback error/status checks, ref counts, and zero-allocation checks PASSED (`S01 badCases=0` across all 20 factory-fault cases, `S04 factory badCases=0`, `escapes=0 nonFailure=0 refLeaks=0`, `allocationsOver200=0`, `deviceRefDelta=0`, and `D3D11StateTests` and `D3D11ResourceTests` pass cleanly).
+   - All newly added S4 unit tests themselves passed (`0` `FAIL: S4` lines in final candidate runs): empty, 9-star all-visible grid vs `ProjectStar` centroids/count, behind-camera zero RGB, far-offscreen zero RGB, rotated `RealSky` 4000-star subset visible count matching CPU + positive flux + cubemap export, overlap repeat flux conservation within 1%, and caller CS shader/CB0/SRV0/UAV0 restoration plus caller `Append` UAV counter (`13`) preservation across success Render, simulated failure Render, and `RenderCubemapFace`.
+   - Explanation / why not a small fix: deterministic order-preserving compaction would require replacing hardware append with a multi-dispatch GPU prefix-sum + scatter (and re-verifying all bit-identity gates), materially increasing complexity and dispatches beyond the single-evaluation atomic compaction requested. The tested atomic candidate's additive-order non-determinism is meaningful because it violates existing renderer/export/smoke contracts, so the candidate was reverted rather than weakening those tests.
+
+#### Candidate Design and Resources (Implemented Then Reverted)
+
+- New `shaders/StarSplatCompact.compute.hlsl` (`cs_5_0`, `[numthreads(64,1,1)]`): one thread per catalog entry; early-out bounds `index >= CatalogCount`; duplicates the exact S1 VS culling expressions (CB finite block, `StarCatalog[index]` load, star finite block, `RotateCatalogDirection` + finite check, `viewX/Y/Z` finite and `viewZ > kBehindCameraLimitZ`, `tanHalfFovY` check, `ComputeSigmaPixels` + `halfExtentPx`, `ndc`/`centerPx` bounds check, `flux`/`colorFlux` finite check) and calls `VisibleIndices.Append(index)` on `AppendStructuredBuffer<uint> VisibleIndices : register(u0)`. Reads existing `StarSplatConstants` CB at CS `b0` (`StarSplatCB`, no extra CB Map) and `StarCatalog` SRV at CS `t0`.
+- `SetCatalog` preallocated all compaction resources via `D3D11ResourceFactory` (local `ComPtr` staging committed only after all succeed -> strong rollback; device-removal HRESULTs tracked via `trackResult`):
+  - `catalog.visibleIndices`: structured buffer stride `4` bytes (`sizeof(uint)`), `elementCount = max(1, count)`, `SRV | UAV` bind flags; `catalog.visibleIndicesUav` created with explicit `D3D11_UNORDERED_ACCESS_VIEW_DESC` (`Format = DXGI_FORMAT_UNKNOWN`, `BUFFER`, `NumElements = allocVisibleCount`, `Flags = D3D11_BUFFER_UAV_FLAG_APPEND` — required by D3D11 for both `Append()` and `CopyStructureCount` source); `catalog.visibleIndicesSrv` default structured SRV; `catalog.indirectArgs` 16-byte `D3D11_USAGE_DEFAULT` buffer with `MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS` and initial args `{4, 0, 0, 0}` (`VertexCountPerInstance=4`, `InstanceCount=0`, `StartVertexLocation=0`, `StartInstanceLocation=0`). Note: default `BindFlags=0` with `USAGE_DEFAULT` was accepted by D3D11 when `DRAWINDIRECT_ARGS` misc flag is set (verified by `factory_probe` and debug layer).
+  - Factory call counts: `D3D11Renderer::Create` `18 -> 19` (added `renderer.starSplatCompactCS` via new internal factory `D3D11ResourceFactory::CreateComputeShader`); `SetCatalog` non-empty `2 -> 6` and empty `0 -> 4` factory calls. Updated `D3D11NativeSafetyTests` `C01–C03` factory count check to `19U` (loops dynamically cover all 19 ordinals for before/after-create E_FAIL and all 3 removal HRESULTs, and debug `D03` partial-create rollback) and `S01` to measure/verify `6` non-empty and `4` empty factory calls (`cases=20 badCases=0`).
+  - Per-catalog extra GPU buffer bytes (`4 * max(1, count)` visible indices + `16` indirect args bytes):
+    - `proc50k` (50,000): index buffer `200,000` B + indirect `16` B (`200,016` B + UAV/SRV objects)
+    - `bundled400k` (400,000): index buffer `1,600,000` B + indirect `16` B (`1,600,016` B + objects)
+    - `proc500k` (500,000): index buffer `2,000,000` B + indirect `16` B (`2,000,016` B + objects)
+- `StarSplat.vert.hlsl` (`shaders/`): added `StructuredBuffer<uint> StarIndices : register(t1);`, changed `StarCatalog[instanceID]` to `uint catalogIndex = StarIndices[instanceID]; const StarData star = StarCatalog[catalogIndex];`. All other VS math/guards unchanged; `GpuStarData` stays `48` bytes (`sizeof`/`offsetof` unchanged), `ShaderLayout.hlsli` unchanged, public API and `RenderPass` enum values unchanged (`StarSplat=0..Composite=5, Count=6`), `RenderPass::StarSplat` GPU timer brackets wrap compute + `CopyStructureCount` + draw.
+- Star pass draw block in `D3D11Renderer::Render` inside `BeginPass(StarSplat)`/`EndPass(StarSplat)`: clears internal HDR target; for `CatalogCount > 0` (and preallocated resources non-null) unbinds VS SRV slots 0..1, binds `VisibleIndicesUav` at CS UAV slot 0 with `initialCounts` pointer to `0` (resets append counter on bind), binds CS shader, `StarSplatCB` at CS `b0`, `CatalogSrv` at CS `t0`, `Dispatch(ceil(CatalogCount/64), 1, 1)`, unbinds CS UAV0 with `nullptr` initial counts (preserves counter), `CopyStructureCount(IndirectArgsBuffer, 4, VisibleIndicesUav)` (GPU counter -> `InstanceCount` at byte 4; no CPU readback, no `Map`, no heap allocation), then normal OM/IA/VS/PS setup with `VSSetShaderResources(0, 2, {CatalogSrv, VisibleIndicesSrv})` and `DrawInstancedIndirect(IndirectArgsBuffer, 0)`. For `CatalogCount == 0` (including before first `SetCatalog` or after empty `SetCatalog`) skips dispatch/draw after HDR clear (draws zero instances identically to S1).
+- `D3D11RenderStateScope` extended to capture/restore `CSGetShader`/`CSSetShader`, CS CB0, CS SRV0, and CS UAV0 (`CSSetUnorderedAccessViews` with `nullptr` initial counts on restore so caller append counters are never modified; unbinds CS UAV0 before restoring CS slots; `.Reset()` all new `ComPtr` members for symmetric COM ref release).
+- Candidate docs/tests touched: `CHANGELOG.md` (`Unreleased` bullet), `docs/INTEGRATION.md` (`SetCatalog` compaction preallocation sentence), `D3D11ResourceTests.cpp` (3 `CreateComputeShader` invalid-input checks), `D3D11RendererTests.cpp` (S4 block above), `D3D11NativeSafetyTests.cpp` (factory ordinal updates). All reverted to `HEAD`.
+
+#### Instruction Slots and Assembly Listings
+
+- Baseline asm: `StarSplat.vert.baseline_s1.asm`; candidate asm: `StarSplat.vert.candidate_s4.asm` and `StarSplatCompact.compute.candidate_s4.asm`; post-revert asm: `StarSplat.vert.post_revert.asm` (byte-identical to baseline asm).
+
+| Metric | Baseline S1 | Candidate S4 | Post-revert |
+|---|---:|---:|---:|
+| VS fxc approx instruction slots | 172 | 173 | 172 |
+| VS non-comment lines after `vs_5_0` | 182 | 184 | 182 |
+| VS non-comment excl `dcl_*`/`else`/`endif` | 164 | 165 | 164 |
+| PS fxc approx instruction slots | 20 | 20 | 20 |
+| Compact CS fxc approx instruction slots | n/a | 139 (non-comment 146, excl dcl/else/endif 131) | removed |
+
+#### Benchmark Runs and Pixel Comparisons (AMD 3 Repeats at 20 Warmup / 120 Frames; WARP 2/4)
+
+- Candidate builds: Release `rc=0` wall `10.83s` `warningC=0`, Debug `rc=0` wall `7.19s` `warningC=0`. Baseline clean builds: Release wall `191.23s` `rc=0` `warningC=0`, Debug wall `140.73s` `rc=0` `warningC=0`.
+
+| Run set | Run | rc | Wall (s) | Scenarios | `complete` / `referenceGrade` | Exact stdout |
+|---|---|---:|---:|---:|---|---|
+| Baseline | `hw_s4base_1` | 0 | 10.57 | 36 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\star-splat-ab\experiments\s4\baseline\hardware\repeat_1` |
+| Baseline | `hw_s4base_2` | 0 | 10.34 | 36 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\star-splat-ab\experiments\s4\baseline\hardware\repeat_2` |
+| Baseline | `hw_s4base_3` | 0 | 10.44 | 36 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\star-splat-ab\experiments\s4\baseline\hardware\repeat_3` |
+| Baseline | `warp_s4base` | 0 | 62.06 | 36 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\star-splat-ab\experiments\s4\baseline\warp\timing` |
+| Candidate | `hw_s4_1` | 0 | 9.70 | 36 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\star-splat-ab\experiments\s4\variant\hardware\repeat_1` |
+| Candidate | `hw_s4_2` | 0 | 9.29 | 36 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\star-splat-ab\experiments\s4\variant\hardware\repeat_2` |
+| Candidate | `hw_s4_3` | 0 | 10.15 | 36 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\star-splat-ab\experiments\s4\variant\hardware\repeat_3` |
+| Candidate | `warp_s4` | 0 | 70.29 | 36 | True / False | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 outputDir=C:\Users\Matt\source\repos\TheStars\build\star-splat-ab\experiments\s4\variant\warp\timing` |
+
+- All runs had `appDataFilesCreated=0` and `cwdFilesCreated=0` in isolated APPDATA/CWD. Baseline cross-repeat raw `.rgba` SHA equality: `r1EqR2=36`, `r1EqR3=36`, `m2=36` (`36/36` all). Fresh baseline pixels vs retained S1 `experiments/s1/variant` pixels: AMD `36/36` bit-identical (`allBitIdentical=True`), WARP `36/36` (`allBitIdentical=True`).
+- Candidate cross-repeat raw `.rgba` SHA equality (computed before `pack` deletes raw `.rgba`): `r1EqR2=1`, `r1EqR3=0`, `r2EqR3=2` out of `36` (SHA maps for r1/r2/r3 retained in `s4_ab_analysis.json` `crossRepeatRawShaMaps`).
+
+| Pixel comparison (`benchmark_pixels.py compare` on packed `.rgba.zlib`) | Bit-identical scenarios | allBitIdentical | worstMaxAbsDiffByte | worstMeanAbsDiffByte | worstRmsByte |
+|---|---:|---|---:|---:|---:|
+| Candidate AMD r1 vs fresh S1 AMD baseline | 2/36 | False | 2 | 2.009387860e-05 | 0.004624 |
+| Candidate WARP vs fresh S1 WARP baseline | 23/36 | False | 1 | 3.215020576e-07 | 0.000567 |
+| Candidate AMD repeat 1 vs repeat 2 (run-to-run determinism) | 1/36 | False | 2 | 2.764917695e-05 | 0.005584 |
+| Candidate AMD repeat 1 vs repeat 3 (run-to-run determinism) | 0/36 | False | 2 | 2.555941358e-05 | 0.005150 |
+
+- Visual inspection (`ReadMediaFile`) of 1440p images: candidate AMD `variant/hardware/pixels/2560x1440_proc500k_softhdr_legacy.png` (`460,832` B) vs baseline `baseline/hardware/pixels/2560x1440_proc500k_softhdr_legacy.png` (`460,825` B) and candidate WARP `variant/warp/pixels/2560x1440_bundled400k_classic_angular.png` (`120,368` B) vs baseline WARP (`120,369` B). Starfield positions, PSF shapes, bloom, and black background look visually clean and indistinguishable to the eye (no missing stars, tiling, or block artifacts), consistent with tiny max `1–2/255` byte additive-order diffs; visual cleanliness does not satisfy bit-exact repeat determinism contracts.
+
+#### Static Render Timing A/B vs Fresh S1 Baseline (AMD, 3 Repeats Each, 20 Warmup / 120 Frames)
+
+| Group | n | StarSplat gain % mean / med / min / max | StarSplat mean ms base -> var | StarSplat gain/SE min / med / max | Repeat relSD % med (base -> var) | Total GPU gain % mean / med / min / max | Total GPU mean ms base -> var | CPU submit gain % mean / med | Frame interval gain % mean / med |
+|---|---:|---|---|---|---|---|---|---|---|
+| All 36 | 36 | +81.6898 / +81.5136 / +71.3202 / +93.8575 | 0.223614 -> 0.045413 | 5.5481 / 226.5038 / 1264.6676 | 0.0251 -> 3.2456 | +36.5928 / +46.9954 / -4.0737 / +60.6625 | 0.411791 -> 0.238963 | -18.1605 / -19.5280 | +30.4072 / +38.0522 |
+| Classic 18 | 18 | +81.4470 / +81.5136 / +71.3202 / +93.8575 | 0.224824 -> 0.046750 | 5.5481 / 153.7282 / 1264.6676 | 0.0321 -> 4.8390 | +37.8584 / +47.4850 / -4.0737 / +60.6625 | 0.376933 -> 0.208760 | -19.4899 / -19.9078 | +30.7780 / +38.2915 |
+| SoftHdr 18 | 18 | +81.9327 / +81.3277 / +73.7490 / +92.5102 | 0.222405 -> 0.044077 | 55.1333 / 254.9453 / 875.6259 | 0.0195 -> 2.7968 | +35.3273 / +40.8448 / +5.1127 / +52.6055 | 0.446649 -> 0.269165 | -16.8312 / -18.4558 | +30.0365 / +35.7831 |
+| proc500k 12 | 12 | +77.2784 / +78.1485 / +71.3202 / +81.5759 | 0.359295 -> 0.081746 | 9.5278 / 218.0322 / 640.2568 | 0.0146 -> 2.9469 | +50.7470 / +51.8197 / +40.8421 / +60.6625 | 0.549133 -> 0.275169 | -17.4717 / -19.0968 | +42.7955 / +42.9097 |
+| bundled400k 12 | 12 | +82.3108 / +83.3483 / +74.4331 / +87.6390 | 0.283419 -> 0.050213 | 141.6703 / 237.5217 / 597.9837 | 0.0195 -> 3.5255 | +48.3119 / +49.1911 / +39.8339 / +54.3120 | 0.473161 -> 0.248419 | -13.0481 / -12.7597 | +39.6262 / +39.4390 |
+| proc50k 12 | 12 | +85.4803 / +83.6659 / +74.2463 / +93.8575 | 0.028130 -> 0.004281 | 5.5481 / 281.9474 / 1264.6676 | 0.3339 -> 3.2003 | +10.7196 / +9.4345 / -4.0737 / +24.5217 | 0.213078 -> 0.193300 | -23.9618 / -23.9483 | +8.8000 / +4.7330 |
+
+All 36 per-scenario rows from `s4_ab_analysis.json`:
+
+| Scenario ID | StarSplat base ms | StarSplat var ms | StarSplat gain % | StarSplat gain/SE | Total GPU gain % |
+|---|---:|---:|---:|---:|---:|
+| `1920x1080_bundled400k_classic_angular` | 0.285792 | 0.067477 | +76.3896 | 141.67 | +53.0071 |
+| `1920x1080_bundled400k_classic_legacy` | 0.287309 | 0.073456 | +74.4331 | 165.79 | +47.2774 |
+| `1920x1080_bundled400k_softhdr_angular` | 0.285636 | 0.059842 | +79.0495 | 225.99 | +51.1249 |
+| `1920x1080_bundled400k_softhdr_legacy` | 0.285592 | 0.059207 | +79.2686 | 150.16 | +52.6055 |
+| `1920x1080_proc500k_classic_angular` | 0.359408 | 0.103077 | +71.3202 | 105.53 | +54.5814 |
+| `1920x1080_proc500k_classic_legacy` | 0.388570 | 0.097647 | +74.8702 | 9.53 | +60.6625 |
+| `1920x1080_proc500k_softhdr_angular` | 0.359408 | 0.092716 | +74.2031 | 317.99 | +51.3443 |
+| `1920x1080_proc500k_softhdr_legacy` | 0.359419 | 0.094351 | +73.7490 | 244.54 | +52.0174 |
+| `1920x1080_proc50k_classic_angular` | 0.028362 | 0.005186 | +81.7148 | 1264.67 | +24.5217 |
+| `1920x1080_proc50k_classic_legacy` | 0.038784 | 0.009988 | +74.2463 | 5.55 | -4.0737 |
+| `1920x1080_proc50k_softhdr_angular` | 0.028468 | 0.005209 | +81.7008 | 266.31 | +17.3478 |
+| `1920x1080_proc50k_softhdr_legacy` | 0.028539 | 0.005409 | +81.0481 | 86.57 | +17.0892 |
+| `2560x1440_bundled400k_classic_angular` | 0.282586 | 0.048311 | +82.9041 | 388.36 | +54.3120 |
+| `2560x1440_bundled400k_classic_legacy` | 0.282774 | 0.055035 | +80.5376 | 313.53 | +49.0627 |
+| `2560x1440_bundled400k_softhdr_angular` | 0.282513 | 0.045788 | +83.7926 | 249.05 | +49.3194 |
+| `2560x1440_bundled400k_softhdr_legacy` | 0.282479 | 0.045461 | +83.9065 | 260.84 | +50.0836 |
+| `2560x1440_proc500k_classic_angular` | 0.355863 | 0.079496 | +77.6610 | 210.24 | +56.2054 |
+| `2560x1440_proc500k_classic_legacy` | 0.355886 | 0.087657 | +75.3692 | 94.69 | +52.9773 |
+| `2560x1440_proc500k_softhdr_angular` | 0.355730 | 0.075998 | +78.6360 | 235.74 | +51.6614 |
+| `2560x1440_proc500k_softhdr_legacy` | 0.355735 | 0.074307 | +79.1118 | 225.83 | +51.9781 |
+| `2560x1440_proc50k_classic_angular` | 0.028126 | 0.003711 | +86.8044 | 16.34 | +16.9792 |
+| `2560x1440_proc50k_classic_legacy` | 0.030762 | 0.004425 | +85.6170 | 23.40 | +9.8735 |
+| `2560x1440_proc50k_softhdr_angular` | 0.028460 | 0.005235 | +81.6073 | 297.59 | +9.9253 |
+| `2560x1440_proc50k_softhdr_legacy` | 0.028462 | 0.005209 | +81.6996 | 512.41 | +8.9955 |
+| `3840x2160_bundled400k_classic_angular` | 0.281629 | 0.036562 | +87.0178 | 197.50 | +46.7134 |
+| `3840x2160_bundled400k_classic_legacy` | 0.281516 | 0.034798 | +87.6390 | 178.23 | +46.4632 |
+| `3840x2160_bundled400k_softhdr_angular` | 0.281624 | 0.039421 | +86.0023 | 296.11 | +39.8339 |
+| `3840x2160_bundled400k_softhdr_legacy` | 0.281572 | 0.037200 | +86.7885 | 597.98 | +39.9392 |
+| `3840x2160_proc500k_classic_angular` | 0.355383 | 0.065919 | +81.4514 | 100.47 | +47.6926 |
+| `3840x2160_proc500k_classic_legacy` | 0.355289 | 0.065459 | +81.5759 | 64.97 | +48.1535 |
+| `3840x2160_proc500k_softhdr_angular` | 0.355460 | 0.072122 | +79.7103 | 640.26 | +40.8476 |
+| `3840x2160_proc500k_softhdr_legacy` | 0.355389 | 0.072203 | +79.6835 | 227.02 | +40.8421 |
+| `3840x2160_proc50k_classic_angular` | 0.024384 | 0.001796 | +92.6363 | 475.31 | +8.6199 |
+| `3840x2160_proc50k_classic_legacy` | 0.024413 | 0.001500 | +93.8575 | 578.04 | +8.4219 |
+| `3840x2160_proc50k_softhdr_angular` | 0.024410 | 0.001828 | +92.5102 | 875.63 | +5.8226 |
+| `3840x2160_proc50k_softhdr_legacy` | 0.024387 | 0.001873 | +92.3207 | 55.13 | +5.1127 |
+
+#### Interleaved Benchmark Timing (5 Process Pairs `S1, S4` Alternating, 20 Warmup / 120 Frames, No Capture-Dir)
+
+All pairs ran on idle GPU without capture overhead; all 10 runs `rc=0`, `complete=True`, `36/36` scenarios (`interleaved_ab_analysis.json`, `interleaved_runs_manifest.json`). Final cumulative 5-pair results:
+
+| Group | n | StarSplat gain % mean / med / min / max | StarSplat mean ms base -> var | StarSplat gain/SE min / med / max | Repeat relSD % med (base -> var) | Total GPU gain % mean / med / min / max | Total GPU mean ms base -> var | CPU submit gain % mean / med | Frame interval gain % mean / med |
+|---|---:|---|---|---|---|---|---|---|---|
+| All 36 | 36 | +82.8653 / +81.9017 / +74.6255 / +96.7312 | 0.221638 -> 0.042214 | 46.6229 / 478.5032 / 5045.2029 | 0.0298 -> 2.0595 | +38.5331 / +47.7239 / +2.5005 / +57.8914 | 0.408324 -> 0.231694 | -8.9020 / -8.8343 | +32.9598 / +39.5571 |
+| Classic 18 | 18 | +83.6602 / +82.2864 / +74.6255 / +96.7312 | 0.221920 -> 0.042564 | 46.6229 / 496.0340 / 2285.5601 | 0.0454 -> 2.0595 | +39.8966 / +48.4708 / +2.5005 / +57.8914 | 0.373182 -> 0.201619 | -10.0312 / -10.7589 | +32.9243 / +39.7600 |
+| SoftHdr 18 | 18 | +82.0704 / +80.9619 / +75.9157 / +94.2386 | 0.221355 -> 0.041865 | 81.7060 / 444.5152 / 5045.2029 | 0.0202 -> 1.8654 | +37.1695 / +40.7841 / +6.9647 / +56.5269 | 0.443467 -> 0.261770 | -7.7728 / -7.6683 | +32.9953 / +34.2287 |
+| proc500k 12 | 12 | +78.5926 / +78.7213 / +74.6255 / +82.6624 | 0.356481 -> 0.076350 | 53.4180 / 389.0219 / 1344.4203 | 0.0214 -> 2.0833 | +51.8090 / +53.9148 / +40.5286 / +57.8914 | 0.541499 -> 0.266411 | -9.9082 / -12.6361 | +43.9524 / +46.2820 |
+| bundled400k 12 | 12 | +83.4821 / +83.9905 / +77.3008 / +88.2035 | 0.282718 -> 0.046751 | 271.0687 / 497.1147 / 2285.5601 | 0.0234 -> 2.0079 | +49.7568 / +50.6988 / +39.1762 / +56.0573 | 0.469299 -> 0.240771 | -7.3078 / -7.2338 | +41.4817 / +42.2295 |
+| proc50k 12 | 12 | +86.5211 / +86.8448 / +75.9157 / +96.7312 | 0.025714 -> 0.003543 | 46.6229 / 549.4951 / 5045.2029 | 0.1790 -> 1.5937 | +14.0333 / +14.6516 / +2.5005 / +27.7133 | 0.214174 -> 0.187901 | -9.4900 / -8.8343 | +13.4453 / +9.3995 |
+
+#### Moving-Camera Rendering Timing (Interleaved 4 Process Pairs `S1, S4`, `2560x1440`, 30 Warmup + 180 Unique GPU Samples/Config)
+
+- Harness (`moving_s4_harness.cpp` retained): continuous yaw `0.0038 rad/frame` + pitch oscillation (`SetMinimumVisibleCountRefreshInterval(250.0)`), offscreen `R8G8B8A8_UNORM` RTV, hardware AMD device, same camera sequence in S1 and S4 processes, StarSplat and total GPU times read from `GetStatistics()` deduplicated by `GpuTimingsFrameSequence`. All 8 process runs `rc=0`, `180` samples per config (`moving_measurements.json`).
+
+| Catalog | Bloom | Moving StarSplat S1 -> S4 mean ms (gain %) | Moving Total GPU S1 -> S4 mean ms (gain %) | S1 StarSplat process means ms | S4 StarSplat process means ms |
+|---|---|---|---|---|---|
+| `proc50k` | classic | 0.03811 -> 0.00674 (+82.3217%) | 0.20796 -> 0.20304 (+2.3692%) | [0.0369, 0.0397, 0.0356, 0.0402] | [0.009, 0.0063, 0.0047, 0.007] |
+| `proc50k` | softhdr | 0.02930 -> 0.00583 (+80.1169%) | 0.23469 -> 0.22326 (+4.8707%) | [0.0282, 0.0302, 0.0292, 0.0297] | [0.0057, 0.0061, 0.0059, 0.0057] |
+| `bundled400k` | classic | 0.34152 -> 0.05626 (+83.5255%) | 0.49534 -> 0.21213 (+57.1749%) | [0.3403, 0.3414, 0.3415, 0.3429] | [0.0611, 0.0537, 0.055, 0.0552] |
+| `bundled400k` | softhdr | 0.33851 -> 0.03246 (+90.4118%) | 0.55939 -> 0.23158 (+58.6010%) | [0.3388, 0.3386, 0.3378, 0.3388] | [0.0306, 0.0334, 0.0327, 0.0331] |
+| `proc500k` | classic | 0.44668 -> 0.08038 (+82.0057%) | 0.60251 -> 0.21550 (+64.2336%) | [0.4673, 0.4282, 0.4252, 0.466] | [0.0808, 0.0799, 0.0801, 0.0807] |
+| `proc500k` | softhdr | 0.43774 -> 0.08238 (+81.1809%) | 0.66391 -> 0.27944 (+57.9104%) | [0.4228, 0.4528, 0.4526, 0.4227] | [0.0833, 0.0818, 0.0836, 0.0809] |
+
+#### `SetCatalog` Upload/Setup Cost (Interleaved 4 Process Pairs `S1, S4`, 4 Warmups + 20 `steady_clock` Samples/Process)
+
+- Same harness source (`upload_s4_harness.cpp`, retained) linked against S1 baseline libs (`Upload_S1.exe`) and candidate libs (`Upload_S4.exe`), hardware D3D11 device `ResizeTarget(1920,1080)`, isolated APPDATA/CWD (`0` files created). Times include S4's extra 4 compaction factory allocations in `SetCatalog` (80 pooled samples/side).
+
+| Catalog | Samples (S1/S4) | S1 mean / median / min–max ms | S4 mean / median / min–max ms | Mean reduction % | Median Δ ms (S4-S1) | Mean paired reduction ms | Paired t (n=80) | Run-mean paired t (n=4) | S1 process run means ms | S4 process run means ms |
+|---|---:|---|---|---:|---:|---:|---:|---:|---|---|
+| `proc50k` | 80/80 | 14.6674 / 14.6031 / 13.62–17.42 | 14.4469 / 14.2593 / 13.69–16.34 | 1.50% | -0.3438 | 0.2205 | 2.566 | 1.159 | [14.862, 15.191, 14.019, 14.598] | [14.174, 14.968, 14.262, 14.384] |
+| `bundled400k` | 80/80 | 102.0961 / 100.1172 / 94.63–114.54 | 100.6666 / 100.3072 / 94.73–111.94 | 1.40% | 0.1900 | 1.4294 | 2.402 | 1.137 | [102.553, 104.537, 100.058, 101.236] | [100.098, 100.463, 101.91, 100.196] |
+| `proc500k` | 80/80 | 303.0135 / 293.4543 / 278.94–397.52 | 299.8383 / 292.2252 / 279.64–407.31 | 1.05% | -1.2291 | 3.1752 | 1.001 | 0.737 | [310.084, 292.518, 319.424, 290.028] | [301.594, 296.945, 306.919, 293.896] |
+
+- Upload/setup differences are small (`~1.05%–1.50%` mean reductions, `proc50k`/`bundled400k` pooled paired `t` ~`2.4–2.6` but `proc500k` `t=1.00`, run-mean paired `t` computed in `upload_measurements.json` and process run means overlapping heavily on `bundled400k`/`proc500k`) — i.e., S4 preallocation adds fixed per-`SetCatalog` GPU object creation cost without a meaningful steady upload improvement.
+
+#### Candidate Tests and Adjacent Verification (Before Revert; No Auto-Retry Loops)
+
+- Focused CTest 12 suites (renderer/timer/state/native/resource/cubemap/benchmark/ExportTests/CLI.Generate/CLI.Benchmark/ShellSmoke/Version): Release `rc=8` wall `57.15s` (`50% tests passed, 6 tests failed out of 12`); Debug `rc=8` wall `136.95s` (`50% tests passed, 6 tests failed out of 12`).
+- True full CTest (`ALL` 38 tests): Release `rc=8` wall `93.21s` lines `['84% tests passed, 6 tests failed out of 38', 'Total Test time (real) =  93.18 sec']`; Debug `rc=8` wall `185.45s` lines `['84% tests passed, 6 tests failed out of 38', 'Total Test time (real) = 185.42 sec']`. (An earlier `run_candidate_tests.py` label-only pass re-ran the 12-suite regex into temporary `cand_full_*` files; those were overwritten by the true full `ALL` runs reported here.)
+- Identical 6 failing suites in Release and Debug full runs:
+  - `Generator.ShellSmoke`: `--smoke` failed `rc=1`, stderr exact `'TheStars Generator error (reviewSelfChecks): one or more review verification checks failed\n'`.
+  - `Infrastructure.D3D11CubemapTests`: `checks=479 failures=8` — 6 `RealSky face deterministic repeat` + 2 `expanded 256 face deterministic repeat`. Seam profiles (`worstProfileRelDiff=0`), flux ratio (`1`), export ref counts, and info queue (`corruption=0 error=0 warning=0`) all passed.
+  - `Infrastructure.D3D11GpuTimerTests`: `checks=279 failures=3` Release (`2` Debug) — `rendered pixel output bit-identical with active fake timing brackets vs normal renderer` and `real D3D11 rendered pixels bit-identical with GPU timing enabled vs disabled` (Classic and SoftHdr). `TimingRuntimeAlloc ... allocationsOver200=0 deviceRefDelta=0` passed on both AMD and WARP.
+  - `Infrastructure.D3D11NativeSafetyTests`: `checks=172 failures=12 matrixRows=42 matrixRowsFailed=12`. Exact 12 failed rows (`ROW_DONE` detail strings retained in `logs/ctest_cand_full_release.log`): `B02` (`allocs=260 tested=260 escapes=0 nonFailure=0 refLeaks=0 priorCatalogPixelsIdentical=0`), `B03` (`escapes=0 nonFailure=0 refLeaks=0`), `S01` WARP & HARDWARE (`setCatCalls=6 emptyCalls=4 cases=20 badCases=0 priorCatalogPixelsIdenticalAll=0`), `S02` WARP & HARDWARE (`badCases=17`), `S03` WARP & HARDWARE (`cbCases=6 badChecks=6` from pixel-equality check), `S04` WARP & HARDWARE (`badCases=0 ... viewportOk=0 afterRemovalHealthy=1`), `S05` WARP & HARDWARE (`latchAndRecreationErrors=1`). Create factory rollback (`C01–C03`, `19` ordinals) and `D03` debug partial-create info-queue clean rows passed.
+  - `Infrastructure.D3D11RendererTests`: `checks=483 failures=3` — all 3 are `FAIL: real catalog repeated render output bit-identical and sequence advances` (the 3 real catalogs); all S4-added checks passed (`0` `FAIL: S4`).
+  - `Application.ExportTests`: `checks=158 failures=2` — `FAIL: real repeated export produces bit-identical bytes for all 6 PNGs and recipe JSON` and `FAIL: real no-overwrite refusal leaves all 7 previous files byte-identical` (`C28RealExportSummary ... deterministicRepeat=0 noOverwritePreserved=0`; first-pass face renders all non-background with `28071–35733` px).
+- Passing candidate suites include `D3D11StateTests` (`failures=0`, debug layer clean), `D3D11ResourceTests` (incl. new `CreateComputeShader` invalid checks), `Application.BenchmarkRunnerTests`, `CLI.TheStarsBenchmark`, `CLI.TheStarsGenerate`, and `Generator.Version`.
+- Candidate adjacent checks (`cand_adjacent.json`): install `rc=0`; external `find_package` consumer cfg/build/run `rc=[0, 0, 0]` exact stdout `'EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144\n'` stderr `''` CWD files `[]`; `--version` `[0, 'TheStars Generator 0.1.0\n', '']`; `--smoke` `[1, '', 'TheStars Generator error (reviewSelfChecks): one or more review verification checks failed\n']` (`genSmokeUsesInstallRealSky=False` — failed before session save due to `reviewSelfChecks`); candidate `test_doc_audit.py` `rc=0` (`Ran 9 tests ... OK`).
+
+#### Post-Revert Verification (Clean S1 `40b056b124f95d9ddb822e0ade1e0afdece038c4` Tree)
+
+- Restored `12` tracked candidate files via `git restore --source=HEAD --`, deleted untracked `shaders/StarSplatCompact.compute.hlsl` and generated `StarSplatCompact.compute.{asm,cso,fxc.h}` files. Immediately after restore `git diff --name-only` = `''` and `git status --porcelain` = `''`.
+- Clean rebuild (`--target clean` then full build) in `work/build`: Release `rc=0` wall `183.7s` `warningC=0`; Debug `rc=0` wall `141.91s` `warningC=0`.
+- Reverted `StarSplat.vert.asm`: slots `172`, non-comment `182`/`164`, byte-identical to baseline asm = `True`; `GpuStarData` `48`-byte assert present and compaction code absent (`gpuStarData48BytesPresent=True`).
+- Full CTest post-revert (first run, no retries): Release `rc=0` wall `93.03s` lines `['100% tests passed, 0 tests failed out of 38', 'Total Test time (real) =  92.99 sec']`; Debug `rc=0` wall `204.81s` lines `['100% tests passed, 0 tests failed out of 38', 'Total Test time (real) = 204.78 sec']`.
+- Post-revert adjacent (`postrev_adjacent.json`): install `rc=0`; external consumer cfg/build/run `rc=[0, 0, 0]` stdout `'EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144\n'` stderr `''` CWD files `[]`; `--version` `[0, 'TheStars Generator 0.1.0\n', '']`; `--smoke` `rc=0` exact stdout `'smoke frames=5 clientWidth=1600 clientHeight=900 minClientWidth=1024 minClientHeight=640 resizeVerified=1 skyVisible=1 stars=109400 uiVerified=1 sessionVerified=1\n'` stderr `''`, `genSmokeUsesInstallRealSky=True`; `docAudit rc=0`.
+
+#### Preservation, Cleanup, and Retained Paths
+
+- Protected manifest `6630` files (all `build/` outside `star-splat-ab/work` and `experiments/s4` — including S1/S2/S3 `experiments/` evidence and prior `optimization-ab`/`windows-msvc` artifacts): verified `missing=0`, `extra=0`, and `0` sha256/size/`mtime_ns` mismatches after C28 backup restore and cleanup. `GATES.md` sha256 `a3d0af83582e81340196629f4c0313c03fc7e37211bc92bbd823e738df704456` and size/`mtime_ns` unchanged. `HEAD` = `40b056b124f95d9ddb822e0ade1e0afdece038c4` == `origin/main`; `CMakeLists.txt` sha unchanged and diff empty. Rejected candidate files absent (`StarSplatCompact.compute.hlsl` and `.cso` both absent).
+- Real APPDATA exact (`session.json` and `settings.json` sha256/size/`mtime_ns` match baseline snapshot, directory listing exactly `['session.json', 'settings.json']`, `C:\Users\Matt\Documents\TheStars` absent); `_deps` clean at pinned commits.
+- Cleanup: removed `work/s4_scratch` and `work/s4_probe`; final `work/` children = `['build']` (verified after removing the finalizer script itself). `__pycache__` and `.pyc` repo-wide = `0`. Retained S4 evidence under `build/star-splat-ab/experiments/s4/` (`362` files total including `cleanup_and_preservation.json`, `70,929,619` bytes at write time).
+- Retained under `experiments/s4/`: `baseline/` (`hardware/repeat_{1,2,3}`, `hardware/pixels`, `hardware/noise_summary.json`, `warp/timing`, `warp/pixels`, baseline-vs-S1 compare JSONs, `baseline_meta.json`), `variant/` (`hardware/repeat_{1,2,3}`, `hardware/pixels`, `hardware/noise_summary.json`, `warp/timing`, `warp/pixels`, 4 pixel comparison JSONs), `s4_ab_analysis.json`, `interleaved_ab_analysis.json`, `interleaved_runs_manifest.json`, `upload_measurements.json`, `moving_measurements.json`, `candidate_builds_slots.json`, `s4_candidate_runs_and_tools.json`, candidate focused/full CTest JSONs, `cand_adjacent.json`, `postrev_full_*.json`, `postrev_adjacent.json`, `post_revert_verification.json`, `cleanup_and_preservation.json`, `logs/` (6 full/focused CTest logs), 4 `.asm` listings, `upload_s4_harness.cpp`, and `moving_s4_harness.cpp`.
