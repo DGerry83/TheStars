@@ -2,6 +2,12 @@
 
 All notable changes to TheStars are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow Semantic Versioning 2.0.0 (pre-1.0 API details may evolve).
 
+## [Unreleased]
+
+### Changed
+
+- Rendering Optimization A/B E1: folded half-resolution bloom upscale into `SoftComposite` (samples half-resolution blurred bloom directly with the linear sampler at the same UV) and removed the separate full-resolution bloom target, upscale pixel shader/draw, and upscale constant-buffer upload. `RenderPass::Upscale` is retained for source compatibility and reported inactive (`PassGpuTimeValid=false`, `PassGpuTimeMs=0.0`, zero benchmark pass samples). Classic mode is unchanged.
+
 ## [0.1.0] - 2026-12-25
 
 Initial public 0.1.0 release of the TheStars C++20 / HLSL real-sky and procedural starfield library, the standalone TheStars Generator for Windows x64 (Direct3D 11 / Win32 / Dear ImGui), native catalog and benchmark tools, and Python standard-library catalog tools.

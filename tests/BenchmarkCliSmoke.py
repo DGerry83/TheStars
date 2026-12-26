@@ -33,6 +33,13 @@ def sha_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def s_pass4_empty(scenario_obj):
+    return (scenario_obj["passGpu"][4]["expectedActive"] is False
+            and scenario_obj["passGpu"][4]["valid"] is False
+            and scenario_obj["passGpu"][4]["sampleCount"] == 0
+            and scenario_obj["samples"]["passGpuMs"][4] == [])
+
+
 def check_stats(stats_obj, samples, label):
     assert isinstance(stats_obj, dict), f"{label}: stats not object"
     assert stats_obj["count"] == len(samples), f"{label}: count mismatch {stats_obj} vs {len(samples)}"
@@ -112,7 +119,7 @@ def check_report_dir(out_dir, expected_scenarios, expected_frames, expected_ref_
 
         assert len(s["passGpu"]) == 6 and len(samples["passGpuMs"]) == 6
         for p in range(6):
-            pass_expected_active = (s["bloomMode"] == "SoftHdr") or p in (0, 5)
+            pass_expected_active = (p != 4) if s["bloomMode"] == "SoftHdr" else (p in (0, 5))
             pj = s["passGpu"][p]
             assert pj["index"] == p and pj["expectedActive"] is pass_expected_active, f"{s['id']} pass {p} expectedActive"
             arr = samples["passGpuMs"][p]
@@ -171,6 +178,8 @@ def check_report_dir(out_dir, expected_scenarios, expected_frames, expected_ref_
         assert abs(float(row["frame_interval_mean_ms"]) - js["frameIntervalMs"]["mean"]) < 1e-5
         if js["bloomMode"] == "Classic":
             assert row["pass1_mean_ms"] == "" and row["pass2_mean_ms"] == ""
+        if js["bloomMode"] == "SoftHdr":
+            assert row["pass4_mean_ms"] == "" and s_pass4_empty(json_by_id[row["scenario_id"]])
 
     md_text = (Path(out_dir) / "benchmark_report.md").read_text(encoding="utf-8")
     assert "# TheStars Benchmark Report" in md_text

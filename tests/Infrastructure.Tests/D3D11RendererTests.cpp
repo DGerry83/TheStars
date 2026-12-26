@@ -791,8 +791,10 @@ void RunBenchmarkIntegrationChecks(ID3D11Device* device, ID3D11DeviceContext* co
           "real Classic pass summary marks only StarSplat and Composite active/valid");
     Check(softRes.Complete && softRes.GpuTotalMs.Count == 16 && softRes.FrameIntervalMs.Count == 16
               && softRes.PassGpu[0].Valid && softRes.PassGpu[1].Valid && softRes.PassGpu[2].Valid
-              && softRes.PassGpu[3].Valid && softRes.PassGpu[4].Valid && softRes.PassGpu[5].Valid,
-          "real SoftHdr benchmark report has all six pass summaries valid with 16 samples each");
+              && softRes.PassGpu[3].Valid && softRes.PassGpu[5].Valid
+              && !softRes.PassGpu[4].ExpectedActive && !softRes.PassGpu[4].Valid
+              && softRes.PassGpu[4].Stats.Count == 0 && softRes.PassGpuSamplesMs[4].empty(),
+          "real SoftHdr benchmark report has five active pass summaries valid (16 each) and folded Upscale inactive/zero");
 }
 
 void TestClassicPresentationAndBloom(ID3D11Device* device, ID3D11DeviceContext* context)

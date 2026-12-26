@@ -227,9 +227,9 @@ function(thestars_add_classic_shaders target_name)
 endfunction()
 
 function(thestars_add_soft_hdr_shaders target_name)
-    set(soft_basenames "SoftPrefilter.pixel;BlurX.pixel;BlurY.pixel;Upscale.pixel;SoftComposite.pixel")
-    set(soft_files "SoftPrefilter.hlsl;BlurX.hlsl;BlurY.hlsl;Upscale.hlsl;SoftComposite.hlsl")
-    set(soft_symbols "kSoftPrefilterPixelShader;kBlurXPixelShader;kBlurYPixelShader;kUpscalePixelShader;kSoftCompositePixelShader")
+    set(soft_basenames "SoftPrefilter.pixel;BlurX.pixel;BlurY.pixel;SoftComposite.pixel")
+    set(soft_files "SoftPrefilter.hlsl;BlurX.hlsl;BlurY.hlsl;SoftComposite.hlsl")
+    set(soft_symbols "kSoftPrefilterPixelShader;kBlurXPixelShader;kBlurYPixelShader;kSoftCompositePixelShader")
 
     set(all_headers)
     set(all_artifacts)
@@ -260,8 +260,8 @@ function(thestars_add_soft_hdr_shaders target_name)
         HEADER_NAME "SoftHdrShaders.h"
         SOURCE_NAME "SoftHdrShaders.cpp"
         SYMBOLS "${soft_symbols}"
-        ENTRY_POINTS "main;main;main;main;main"
-        ENTRY_CONSTANTS "kSoftPrefilterPixelEntryPoint;kBlurXPixelEntryPoint;kBlurYPixelEntryPoint;kUpscalePixelEntryPoint;kSoftCompositePixelEntryPoint"
+        ENTRY_POINTS "main;main;main;main"
+        ENTRY_CONSTANTS "kSoftPrefilterPixelEntryPoint;kBlurXPixelEntryPoint;kBlurYPixelEntryPoint;kSoftCompositePixelEntryPoint"
         FXC_HEADERS "${all_headers}"
         ARTIFACTS "${all_artifacts}"
     )

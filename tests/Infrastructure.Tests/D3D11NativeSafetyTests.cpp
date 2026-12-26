@@ -882,6 +882,7 @@ void RunRendererCreateFaultTests(ID3D11Device* device, ID3D11DeviceContext* cont
         baseR.Value().reset();
     }
     CheckRow(totalFactoryCalls > 0U, "un-faulted Create factory call ordinal count positive");
+    CheckRow(totalFactoryCalls == 18U, "folded SoftHdr Create uses exactly 18 factory calls (19 minus SoftUpscalePS)");
     CheckRow(DeviceRefCount(device) == deviceRefBaseline, "baseline un-faulted Create/destroy returns device ref baseline");
 
     for (const bool after : {false, true})
@@ -1344,7 +1345,7 @@ void RunPostCreateFaultTests(ID3D11Device* device, ID3D11DeviceContext* context,
             }
         }
         r.reset();
-        CheckRow(bad == 0 && resizeFactoryCalls > 0U, "S02 ResizeTarget non-removal failures preserve prior targets and pixels");
+        CheckRow(bad == 0 && resizeFactoryCalls == 9U, "S02 ResizeTarget non-removal failures preserve prior targets and pixels (9 underlying factory calls after SoftFullBloomTarget removal)");
         EndRow("underlyingFactoryCalls=" + std::to_string(resizeFactoryCalls) + " badCases=" + std::to_string(bad));
     }
 
@@ -1421,7 +1422,7 @@ void RunPostCreateFaultTests(ID3D11Device* device, ID3D11DeviceContext* context,
             }
         }
         r.reset();
-        CheckRow(bad == 0 && totalCbCases == 7, "S03 CB Map early failures restore full caller state, leave RTV/stats unchanged, recover");
+        CheckRow(bad == 0 && totalCbCases == 6, "S03 CB Map early failures restore full caller state, leave RTV/stats unchanged, recover (6 ordinals: 2 Classic + 4 SoftHdr after Upscale fold)");
         EndRow("cbCases=" + std::to_string(totalCbCases) + " badChecks=" + std::to_string(bad));
     }
 
@@ -1555,7 +1556,7 @@ void RunPostCreateFaultTests(ID3D11Device* device, ID3D11DeviceContext* context,
         const bool cubemapAfterRemovalHealthy = r2->RenderCubemapFace(CubemapFace::PositiveX, 256U, settings).HasValue();
         r2.reset();
 
-        CheckRow(bad == 0 && measureOk && cubemapFactoryCalls >= 13U && cubemapAfterRemovalHealthy && viewportPreservedAfterFactoryFaults,
+        CheckRow(bad == 0 && measureOk && cubemapFactoryCalls >= 12U && cubemapAfterRemovalHealthy && viewportPreservedAfterFactoryFaults,
                  "S04 cubemap factory/Map faults rollback cleanly, preserve stats/viewport, and removal latches cleanly");
         EndRow("factoryCallsPerCubemap=" + std::to_string(cubemapFactoryCalls) + " measureOk=" + std::to_string(measureOk ? 1 : 0)
                + " cases=" + std::to_string(casesRun) + " badCases=" + std::to_string(bad) + " firstBad=" + firstBadS04

@@ -62,7 +62,11 @@ std::uint32_t D3D11GpuTimer::ActiveMaskForMode(BloomMode bloomMode) noexcept
         return (1u << static_cast<std::uint32_t>(RenderPass::StarSplat))
             | (1u << static_cast<std::uint32_t>(RenderPass::Composite));
     }
-    return (1u << kRenderPassCount) - 1u;
+    return (1u << static_cast<std::uint32_t>(RenderPass::StarSplat))
+        | (1u << static_cast<std::uint32_t>(RenderPass::BloomPrefilter))
+        | (1u << static_cast<std::uint32_t>(RenderPass::HorizontalBlur))
+        | (1u << static_cast<std::uint32_t>(RenderPass::VerticalBlur))
+        | (1u << static_cast<std::uint32_t>(RenderPass::Composite));
 }
 
 std::uint32_t D3D11GpuTimer::RequiredMaskForActiveMask(std::uint32_t activeMask) noexcept

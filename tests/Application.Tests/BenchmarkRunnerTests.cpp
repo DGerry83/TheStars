@@ -145,9 +145,10 @@ public:
         s.GpuTimingsFrameSequence = gpuSourceSeq;
         for (std::size_t p = 0; p < kRenderPassCount; ++p)
         {
-            const bool active = (bloom != BloomMode::Classic)
-                || p == static_cast<std::size_t>(RenderPass::StarSplat)
-                || p == static_cast<std::size_t>(RenderPass::Composite);
+            const bool active = (bloom == BloomMode::Classic)
+                ? (p == static_cast<std::size_t>(RenderPass::StarSplat)
+                    || p == static_cast<std::size_t>(RenderPass::Composite))
+                : (p != static_cast<std::size_t>(RenderPass::Upscale));
             s.PassGpuTimeValid[p] = gpuValid && active;
             s.PassGpuTimeMs[p] = (gpuValid && active) ? (totalMs * 0.5 + static_cast<double>(p) * passStep) : 0.0;
         }
@@ -440,9 +441,16 @@ void TestExactClockMathAndSummary()
     bool passStatsExact = true;
     for (std::size_t p = 0; p < kRenderPassCount; ++p)
     {
-        if (!gs.PassGpu[p].Valid || gs.PassGpu[p].Stats.Count != 4) passStatsExact = false;
+        if (p == static_cast<std::size_t>(RenderPass::Upscale))
+        {
+            if (gs.PassGpu[p].ExpectedActive || gs.PassGpu[p].Valid || gs.PassGpu[p].Stats.Count != 0) passStatsExact = false;
+        }
+        else if (!gs.PassGpu[p].Valid || gs.PassGpu[p].Stats.Count != 4)
+        {
+            passStatsExact = false;
+        }
     }
-    Check(passStatsExact, "all six Soft pass summaries valid with count==4 from same cohort");
+    Check(passStatsExact, "five active Soft pass summaries valid with count==4 from same cohort and Upscale inactive zero-count");
 }
 
 void TestDeduplicationAndInvalidGpuInputs()
@@ -463,8 +471,8 @@ void TestDeduplicationAndInvalidGpuInputs()
     nanPass.PassGpuTimeMs[2] = std::numeric_limits<double>::quiet_NaN();
     q.push_back(nanPass);                                           // m7: NaN pass -> unique 103 rejected whole cohort
     auto negPass = StatsFactory::MakeGpuStats(9, 104, true, 5.0);
-    negPass.PassGpuTimeMs[4] = -0.25;
-    q.push_back(negPass);                                           // m8: negative pass -> unique 104 rejected whole cohort
+    negPass.PassGpuTimeMs[1] = -0.25; // active BloomPrefilter pass in SoftHdr
+    q.push_back(negPass);                                           // m8: negative active pass -> unique 104 rejected whole cohort
     q.push_back(StatsFactory::MakeGpuStats(10, 102, true, 2.0));   // m9: stale lower ID 102 after 104 -> skip
     q.push_back(StatsFactory::MakeGpuStats(11, 105, true, 10.0));  // m10: accept 10.0 -> targets reached (10 iters, 2 GPU)
     stats.Queue = std::move(q);
@@ -486,9 +494,10 @@ void TestDeduplicationAndInvalidGpuInputs()
     bool passCohortSize2 = true;
     for (std::size_t p = 0; p < kRenderPassCount; ++p)
     {
-        if (r.PassGpuSamplesMs[p].size() != 2 || r.PassGpu[p].Stats.Count != 2) passCohortSize2 = false;
+        const std::size_t expectedN = (p == static_cast<std::size_t>(RenderPass::Upscale)) ? 0u : 2u;
+        if (r.PassGpuSamplesMs[p].size() != expectedN || r.PassGpu[p].Stats.Count != expectedN) passCohortSize2 = false;
     }
-    Check(passCohortSize2, "pass sample vectors contain only accepted cohort passes (size 2 each)");
+    Check(passCohortSize2, "pass sample vectors contain only accepted cohort active passes (size 2; Upscale size 0)");
 
     // Partial pass validity inside accepted cohort -> pass Valid false and scenario incomplete with pass_mask_incomplete.
     ScriptedClock clock2;
@@ -562,7 +571,7 @@ void TestPassMasksClassicVsSoft()
     // Classic timer anomaly giving non-zero inactive Soft pass counts -> rejected completeness.
     ScriptedStatsSource badStats;
     badStats.AutoFillGpu = true;
-    badStats.AutoBloom = BloomMode::SoftHdr; // all 6 valid even though scenario is Classic
+    badStats.AutoBloom = BloomMode::SoftHdr; // Soft active passes populated even though scenario is Classic
     ScriptedClock clock2;
     clock2.AutoStepMs = 4.0;
     FakeRunContext ctx2;
@@ -571,6 +580,55 @@ void TestPassMasksClassicVsSoft()
     Check(badRun.HasValue() && !badRun.Value().Scenarios[0].Complete
               && badRun.Value().Scenarios[0].StopReason == "pass_mask_incomplete",
           "Classic scenario with populated inactive Soft pass samples flagged incomplete");
+
+    ScriptedClock clock3;
+    clock3.AutoStepMs = 4.0;
+    ScriptedStatsSource softOkStats;
+    softOkStats.AutoFillGpu = true;
+    softOkStats.AutoBloom = BloomMode::SoftHdr;
+    FakeRunContext ctx3;
+    BenchmarkRunner runner3(clock3, softOkStats);
+    const auto softScenario = MakeScenario(1, 4, 4);
+    const auto softOk = runner3.Run({softScenario}, BenchmarkRunOptions{}, MakeCallbacks(ctx3), MakeMetadata());
+    Check(softOk.HasValue() && softOk.Value().Scenarios[0].Complete,
+          "SoftHdr scenario with 5 active passes and zero Upscale samples completes");
+    if (softOk.HasValue())
+    {
+        const auto& sr = softOk.Value().Scenarios[0];
+        Check(!sr.PassGpu[4].ExpectedActive && !sr.PassGpu[4].Valid && sr.PassGpu[4].Stats.Count == 0
+                  && sr.PassGpuSamplesMs[4].empty()
+                  && sr.PassGpu[0].Valid && sr.PassGpu[1].Valid && sr.PassGpu[2].Valid
+                  && sr.PassGpu[3].Valid && sr.PassGpu[5].Valid,
+              "SoftHdr summary marks folded Upscale expected-inactive zero-count and other 5 passes valid");
+    }
+
+    struct UpscalePopulatedStats final : IRenderStatisticsSource
+    {
+        mutable std::uint64_t Seq = 900;
+        RenderStatistics Snapshot() const noexcept override
+        {
+            const std::uint64_t v = ++Seq;
+            RenderStatistics s = StatsFactory::MakeGpuStats(v, v, true, 5.0, BloomMode::SoftHdr);
+            s.PassGpuTimeValid[4] = true;
+            s.PassGpuTimeMs[4] = 0.5;
+            return s;
+        }
+    } upStats;
+    ScriptedClock clock4;
+    clock4.AutoStepMs = 4.0;
+    BenchmarkRunner runner4(clock4, upStats);
+    FakeRunContext ctx4;
+    BenchmarkCallbacks cb4;
+    cb4.UserContext = &ctx4;
+    cb4.PrepareFn = &FakePrepare;
+    cb4.RenderFn = &FakeRender;
+    cb4.SyncFn = &FakeSync;
+    const auto upRun = runner4.Run({softScenario}, BenchmarkRunOptions{}, cb4, MakeMetadata());
+    Check(upRun.HasValue() && !upRun.Value().Scenarios[0].Complete
+              && upRun.Value().Scenarios[0].StopReason == "pass_mask_incomplete"
+              && !upRun.Value().Scenarios[0].PassGpu[4].ExpectedActive
+              && upRun.Value().Scenarios[0].PassGpu[4].Stats.Count == 4,
+          "SoftHdr with unexpected Upscale pass samples rejected as pass_mask_incomplete");
 }
 
 void TestBoundedWaitingAndClockBudgets()

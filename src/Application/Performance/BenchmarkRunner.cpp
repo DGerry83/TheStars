@@ -63,7 +63,7 @@ bool ExpectedPassActive(BloomMode bloom, std::size_t passIndex) noexcept
         return passIndex == static_cast<std::size_t>(RenderPass::StarSplat)
             || passIndex == static_cast<std::size_t>(RenderPass::Composite);
     }
-    return passIndex < kPassCount;
+    return passIndex < kPassCount && passIndex != static_cast<std::size_t>(RenderPass::Upscale);
 }
 
 Error MakeScenarioError(const BenchmarkScenario& scenario, const std::string& stage, const Error& cause)
@@ -156,7 +156,8 @@ Result<BenchmarkReport> BenchmarkRunner::Run(
     report.Measurement.PassSampleDefinition =
         "Per-pass samples collected only from accepted unique valid GPU total cohorts where PassGpuTimeValid[p] is true; "
         "pass Valid requires ExpectedActive and count == accepted GPU total count. Classic expects StarSplat and Composite; "
-        "SoftHdr expects all six passes.";
+        "SoftHdr expects StarSplat, BloomPrefilter, HorizontalBlur, VerticalBlur, and Composite (Upscale folded into Composite "
+        "and expected inactive with zero samples).";
     report.Measurement.CpuGenerationDefinition =
         "Procedural CPU generation time measured once per immutable catalog via SystemClock around synchronous "
         "ProceduralCatalogGenerator::Generate(recipe) on calling thread (not presenter submission-to-drain latency); "

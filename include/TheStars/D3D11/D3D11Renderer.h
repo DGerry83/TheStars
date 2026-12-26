@@ -58,7 +58,7 @@ public:
     // HDR and bloom intermediate targets on ResizeTarget only); SetCatalog validates/uploads
     // explicitly (empty catalog supported; Render before SetCatalog draws zero stars).
     // Supports BloomMode::Classic (incl. BloomIntensity == 0) and BloomMode::SoftHdr
-    // (half-res prefilter/blur intermediates + full-res upscale bloom), ToneMapping Off/ACES,
+    // (half-res prefilter/blur bloom sampled directly in SoftComposite; Upscale folded), ToneMapping Off/ACES,
     // and OutputTransform Linear/Srgb independently (Off + Linear preserves linear HDR).
     // ExtinctionPreview/DimmingPreview are manual multipliers 1/(1+strength) at strength > 0.
     // Exposure is applied once into the linear HDR target; Render additively composites onto
@@ -97,7 +97,8 @@ public:
     // come from deferred nonblocking timestamp/disjoint queries: only complete non-disjoint
     // sets publish (GpuTotalTimeValid, per-pass PassGpuTimeValid, and GpuTimingsFrameSequence
     // identifying the source FrameSequence of the retained GPU set). Classic marks inactive
-    // Soft passes invalid/0.0; GPU disable/unsupported/reset clears GPU values to 0/invalid.
+    // Soft passes invalid/0.0; SoftHdr marks folded Upscale pass invalid/0.0 (other 5 passes valid);
+    // GPU disable/unsupported/reset clears GPU values to 0/invalid.
     // Internal RenderCubemapFace calls never alter statistics or timer/clock state.
     RenderStatistics GetStatistics() const noexcept;
 

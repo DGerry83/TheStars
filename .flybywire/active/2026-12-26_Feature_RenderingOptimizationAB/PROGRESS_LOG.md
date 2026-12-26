@@ -16,7 +16,7 @@
 | ID | Change | Baseline / variant result | Verdict |
 |---|---|---|---|
 | E0 | Baseline + 1440p controls (`--custom` + selectors + `--capture-dir` + `benchmark_pixels.py`) | 36-scenario 1080p/1440p/4K × 50k/400k/500k × Classic/Soft × Legacy/Angular baseline; 3 AMD repeat runs (20 warmup/120 frames) all `complete=true referenceGrade=false`; repeat pixels `36/36` bit-identical across all 3 processes; WARP 36-scenario pixel reference packed; CTest 38/38 Debug & Release | Done (E0 only; E1–E7 not started) |
-| E1 | Fold Upscale into Composite | Pending | Pending |
+| E1 | Fold Upscale into SoftComposite (sample half-res blurred bloom directly, remove full-res bloom target/draw/shader) | AMD GPU total SoftHdr mean base `0.692067` ms -> variant `0.632405` ms (mean gain `+9.4032%` across 18 SoftHdr scenarios; 1440p mean `+9.1044%`); pixels Classic `18/18` bit-identical on AMD & WARP, SoftHdr max byte diff `2/255` (mean <= `0.000238`, RMS <= `0.01561` byte units), explained by intermediate R11G11B10 removal; CTest Debug `38/38` (212.02s) and Release `38/38` (101.76s) PASS | Done — **ACCEPT** |
 | E2 | Pair blur samples bilinearly | Pending | Pending |
 | E3 | Precompute frame FOV/sigma/exposure | Pending | Pending |
 | E4 | Rotate directions during upload | Pending | Pending |
@@ -363,3 +363,144 @@ Total retained `build/optimization-ab/baseline/` size = `35,992,768` bytes (`35.
 - WARP timing report at `build/optimization-ab/baseline/warp/timing/` used short `2` warmup / `4` measured frames (per accepted `E0-D4` ruling) to accompany pixel capture and is non-reference; WARP baseline is for pixel comparisons, while WARP timing distributions were not noise-characterized here.
 - E1 and E7 downstream scopes must still address `BenchmarkRunner` `ExpectedPassActive`/`pass_mask_incomplete` SoftHdr all-6-pass assumption (`E0-D6`) before skipping/folding SoftHdr passes; E0 deliberately did not change that logic.
 - `tools/benchmark_pixels.py compare` wall time on the full 36-scenario bundle is ~`62s` in pure stdlib Python — later E1–E7 scripts should set subprocess timeout `>= 120s` (pack is ~`25s` per bundle).
+
+### E1 Experiment — Fold Upscale into SoftComposite — Raw Evidence and Verdict (2026-12-26)
+
+- Baseline commit: `700c0bd11447475fdec3ca7ae422194011986ea8` (E0 committed baseline). Scope E1 only. `GATES.md` untouched (`834538ebb328a71459b38d355b36334a189e8b954667a3c24a2edbee8e76ee16`). No commits/pushes. E2 not begun.
+
+#### Production Candidate and Pass-Mask / Factory / Test / Doc Changes
+
+- Fold: `D3D11Renderer::Render` SoftHdr branch no longer runs separate Stage 4 `Upscale` pass into full-resolution `SoftFullBloomTarget` (`R11G11B10_FLOAT`). Removed `Impl::SoftFullBloomTarget` (`Texture`/`Rtv`/`Srv`), `Impl::SoftUpscalePS` pixel-shader object, `softUpscaleCB` constant-buffer upload per SoftHdr render, full-resolution upscale `Draw(3,0)` and `Upscale` Begin/End timer brackets. SoftComposite stage now explicitly sets full `viewport` and binds `softCompositeSrvs[2] = {hdrSrv, softTempSrv}` (`SoftTempTarget` = half-res blurred bloom output from VerticalBlur at `t1`) and renders existing unchanged `SoftComposite.hlsl` (`BloomTexture.SampleLevel(linearSampler, uv, 0.0f)` at `uv = position.xy * InvScreenSize` — same UV and same linear sampler as former `Upscale.hlsl`). Added explicit `RSSetViewports(1, &viewport)` for SoftComposite because half-res blur viewport was previously followed by full-res Upscale viewport. Classic branch untouched. `RenderCubemapFace` save/restore no longer carries removed `SoftFullBloomTarget`.
+- Shaders/build: removed `Upscale.hlsl` from `cmake/shaders.cmake` Soft bundle (4 entries now; `ENTRY_POINTS`/`ENTRY_CONSTANTS` 4 entries) and deleted `shaders/Upscale.hlsl`; removed `THESTARS_LAYOUT_SOFT_UPSCALE` branch/comment from `shaders/ShaderLayout.hlsli`; added `BloomTexture` half-res comment. `SoftComposite.hlsl` logic unchanged.
+- `D3D11GpuTimer::ActiveMaskForMode`: SoftHdr mask now `StarSplat | BloomPrefilter | HorizontalBlur | VerticalBlur | Composite` (`0x2F`) instead of `0x3F`. Classic unchanged (`0x21`). `BeginPass`/`EndPass` skip non-active bits and `PollPending` skips GetData for inactive timestamps -> publishes `PassGpuTimeValid[4]=false`, `PassGpuTimeMs[4]=0.0` on valid SoftHdr cohorts. Generator Performance tab skips invalid passes so `Upscale` row omitted without UI code edits (`performance.upscale` string ID still referenced -> AC28 inventory unchanged).
+- `BenchmarkRunner` (`src/Application/Performance/BenchmarkRunner.cpp`): `ExpectedPassActive` SoftHdr now `p != Upscale` (`expectedActive=false`); runner still requires active passes valid with count==gpu count and inactive passes `0` samples (unexpected Upscale samples fail `pass_mask_incomplete` — unit-tested). `PassSampleDefinition` string updated. `referenceGrade` formula unchanged.
+- Tests updated: `D3D11NativeSafetyTests` explicit Create factory calls `== 18U` and Resize underlying factory calls `== 9U` checks, S04 cubemap floor `>=13U -> >=12U` (measured `15 -> 12`), S03 CB Map expected `totalCbCases` `7 -> 6` (`2` Classic + `4` SoftHdr CB Maps). `BenchmarkRunnerTests` fake stats Soft mask excludes Upscale, updated pass checks, added Soft normal Upscale-zero completion and unexpected-Upscale `pass_mask_incomplete` checks (`checks` `92 -> 95`), negative-pass test moved from inactive index 4 to active index 1 (`BloomPrefilter`). `D3D11RendererTests` real Soft benchmark expects 5 valid active passes and Upscale inactive/zero. `D3D11GpuTimerTests` Soft End-only timestamps `14 -> 12` (ring saturation 4-frame `56 -> 48`), 5 active values exact + Upscale invalid/zero (`BloomIntensity==0` still 5 active), invariant mask updated. `tests/BenchmarkCliSmoke.py` Soft pass expectedActive `p != 4` and Soft CSV `pass4_mean_ms` empty check.
+- Docs/comments updated: `README.md`, `docs/PERFORMANCE.md`, `docs/GENERATOR.md`, `docs/INTEGRATION.md`, `docs/VALIDATION.md` (image byte/hash unchanged; noted historical pre-fold 6-row screenshot), `include/TheStars/Core/RenderStatistics.h` and `include/TheStars/D3D11/D3D11Renderer.h` comments, `CHANGELOG.md` `Unreleased` entry. `python -B tests/Python.Tests/test_doc_audit.py` -> `Ran 9 tests ... OK` (`rc=0`).
+
+| Changed / deleted / new source file | Size (bytes) | SHA-256 |
+|---|---:|---|
+| `CHANGELOG.md` | 7,806 | `4053cc1c5e1515335529f53ca5338fa13fb82f0854b629ef7b46d0fec8db3753` |
+| `README.md` | 37,352 | `8b93f075cb912b830c4ea4bd7b13447e053d5b9d4abc4c5d1182f1c11d9a8682` |
+| `cmake/shaders.cmake` | 11,416 | `03c07a7d0966a8d35f2dfdf698f661f682b1ac1e82dc39e765d2826766378399` |
+| `docs/GENERATOR.md` | 114,863 | `a6b419008d1b0c217d3ee5c283269f0a3dcd7922d89fcf5428760125abf8733d` |
+| `docs/INTEGRATION.md` | 49,979 | `0ea55e4fd25d2f7fad868c1c18f1de31083a24876c33c9776a37a7809525b058` |
+| `docs/PERFORMANCE.md` | 70,731 | `b59196dc67d6a5501f77954c6a211a0178d804a6248dd09f078c12dad0396b4b` |
+| `docs/VALIDATION.md` | 81,127 | `083e4fc544062f4b60afffadcbe8ef408074ccf4dd14e88ccb63bc9b9744f36a` |
+| `include/TheStars/Core/RenderStatistics.h` | 1,393 | `44ff8fe5d4160449c003928021fc3d9c440292790d7569832dc1fa101a5fcfb0` |
+| `include/TheStars/D3D11/D3D11Renderer.h` | 7,296 | `d93c14409ec5f62665b6b5ecf79ea9ea259e30808f2a112c953c25f1d80b4235` |
+| `shaders/ShaderLayout.hlsli` | 5,117 | `6103e961a14fceeff3af98e5b77b2af25d32754eae434ba46ec41e18b1a5f9f5` |
+| `shaders/Upscale.hlsl` | — | DELETED |
+| `src/Application/Performance/BenchmarkRunner.cpp` | 19,421 | `85bca3991ea5e50fb8bfd68314d61c6c1ce2c9a9afd61fa381060db09e58b449` |
+| `src/Infrastructure/Rendering/D3D11/D3D11GpuTimer.cpp` | 17,833 | `4aebc4a899e5f2314771056c0293522789702e8989c176f5bb4d47e8b0e98cfa` |
+| `src/Infrastructure/Rendering/D3D11/D3D11Renderer.cpp` | 62,379 | `bed7de104fbc3624fbd88b41e1d4ee8f884419ff988804ae6e4b0d0195d38885` |
+| `tests/Application.Tests/BenchmarkRunnerTests.cpp` | 41,314 | `116d096b15199e27573e314b16297fdc577cc2996908e8220ff551856e867776` |
+| `tests/BenchmarkCliSmoke.py` | 33,870 | `6e2b7b5e529b68dbe7e74710890e7eed7258d8d11b360aafc7715cbe75032395` |
+| `tests/Infrastructure.Tests/D3D11GpuTimerTests.cpp` | 89,086 | `a8fcf489a6146bb53d50085af30cbd9d3b349d2415a592bcaf8dc82c5d64bdaa` |
+| `tests/Infrastructure.Tests/D3D11NativeSafetyTests.cpp` | 91,272 | `1bfe29a3bf17aa331d501d79e25d3335c1f50e7b920938760bc4f8b8fe32a94f` |
+| `tests/Infrastructure.Tests/D3D11RendererTests.cpp` | 120,636 | `bc393faf9091c1fcaa12bc0c95d2d25bcdfdfbf943ed706647054e7b8f66f743` |
+
+#### Resource / Factory / CB Map Changes (Measured)
+
+- Removed full-res `SoftFullBloomTarget` (`R11G11B10_FLOAT` = 4 B/px) GPU texture bytes per renderer size: 1920x1080 = `8,294,400` B (`7.91` MiB); 2560x1440 = `14,745,600` B (`14.06` MiB); 3840x2160 = `33,177,600` B (`31.64` MiB). Removed `1` PS object at `Create`, `3` factory calls per `ResizeTarget`, `1` CB Map upload per SoftHdr render, and `2` timestamp queries per SoftHdr timed frame.
+
+| Native safety metric | Before E1 (E0 binary) | After E1 |
+|---|---|---|
+| `B03-resizetarget-one-shot-bad-alloc-ordinals` | `allocs=16 tested=16 escapes=0 nonFailure=0 refLeaks=0` | `None` |
+| `C01-create-factory-fail-before-create-all-stages` | `factoryStages=19 cases=19 badCases=0` | `None` |
+| `C02-create-factory-fail-after-create-all-stages` | `factoryStages=19 cases=19 badCases=0` | `None` |
+| `C03-create-factory-simulated-removal-all-stages` | `stagesPerHr=19 totalCases=54 badCases=0` | `None` |
+| `S02-resizetarget-factory-faults-WARP` | `underlyingFactoryCalls=12 badCases=0` | `None` |
+| `S03-render-cb-map-faults-state-WARP` | `totalCbCases=7 (check `totalCbCases == 7`)` | `None` |
+| `S04-cubemap-faults-preserve-stats-viewport-WARP` | `factoryCallsPerCubemap=15 measureOk=1 cases=32 badCases=0 (and HARDWARE row same factoryCallsPerCubemap=15)` | `None` |
+
+- Post direct native runs: `D3D11NativeSafetyTests: checks=168 failures=0 matrixRows=42 matrixRowsFailed=0` (`rc=0`), `BenchmarkRunnerTests: checks=95 failures=0` (`rc=0`), `D3D11GpuTimerTests: checks=275 failures=0` (`rc=0`).
+
+#### Build and Test Results
+
+- Post-final-edit full builds: Release `rc=0` (`7.47s` incremental, `0` `warning C`, `0` errors), Debug `rc=0` (`5.86s` incremental, `0` `warning C`, `0` errors).
+- Focused CTest (10 suites: GpuTimer/Renderer/State/NativeSafety/Resource/Cubemap/Wic/BenchmarkRunner/Export/BenchmarkCli): Release `10/10` PASS (`65.21s` total), Debug `10/10` PASS (`126.32s` total).
+- Full CTest Debug: `38/38` PASS (`rc=0`, `212.02s`); Full CTest Release: `38/38` PASS (`rc=0`, `101.76s`) — `failedNames=[]` both, JUnit test count `38`.
+- Retained-artifact preservation note: full CTest `ExportTests` wrote new SoftHdr PNGs over 6 `build/c28-real-export` files because E1 changes SoftHdr bloom rounding slightly (`ExportTests` itself passed `158` checks). All 6 original baseline PNGs were restored byte-identically by running pre-E1 `build/windows-msvc/tests/Release/ExportTests.exe` (`rc=0`, `failures=0`, deterministic repeat export) and original `mtime_ns` restored via `os.utime`. Immediately before manifest deletion all `225` protected manifest files (incl. E0 `build/optimization-ab/baseline`, `build/benchmarks`, `build/c28-real-export`, `build/native-audit`, `build/release`, bundled `.bin`, `GATES.md`) matched pre-E1 sha256/size/`mtime_ns` with `0` mismatches (`e1_test_and_factory_summary.json` records `manifestMismatchesBeforeManifestDelete = 0`, `appDataExactBeforeManifestDelete = True`). After `work/` cleanup only non-protected scratch was removed.
+
+#### A/B Matrix Execution (Exact Settings, Sample Counts, Commands, Wall Times)
+
+- Same 36-scenario custom matrix as E0: `1920x1080`, `2560x1440`, `3840x2160`; pool order `[proc50k, proc500k, bundled400k]` (50k procedural, 500k procedural, bundled 400k expanded Tycho-2); blooms `Classic`, `SoftHdr`; sizes `Legacy`, `Angular`. Fixed `Camera{}` (`verticalFovDegrees=60`, identity basis) and `RenderSettings{}` defaults (`exposure=3`, `legacyPixelSigma=0.5`, `angularSigma=1.0`, `bloomThreshold=0.08`, `bloomIntensity=0.5`, `Tonemapping=ACES`, `Output=Srgb`). Offscreen `DXGI_FORMAT_R8G8B8A8_UNORM`, `offscreen_flush_event_sync`, `maxFramesInFlight=2`, `vsync=false`.
+- AMD variant repeat 1 command (repeats 2 and 3 identical except `hw_repeat_2`/`repeat_2` and `hw_repeat_3`/`repeat_3` path segments; each run used its own fresh isolated APPDATA and external CWD with `THESTARS_*` removed):
+
+```bash
+C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\build\Release\TheStarsBenchmark.exe --custom --driver hardware --resolutions 1920x1080,2560x1440,3840x2160 --catalogs proc50k,bundled400k,proc500k --blooms classic,softhdr --sizes legacy,angular --warmup 20 --frames 120 --budget-ms 30000 --capture-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\e1_raw\hw_repeat_1 --output-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e1\variant\hardware\repeat_1
+```
+
+WARP variant pixel command:
+
+```bash
+C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\build\Release\TheStarsBenchmark.exe --custom --driver warp --resolutions 1920x1080,2560x1440,3840x2160 --catalogs proc50k,bundled400k,proc500k --blooms classic,softhdr --sizes legacy,angular --warmup 2 --frames 4 --budget-ms 30000 --capture-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\work\e1_raw\warp --output-dir C:\Users\Matt\source\repos\TheStars\build\optimization-ab\experiments\e1\variant\warp\timing
+```
+
+
+| Variant run | rc | Wall (s) | `complete` / `referenceGrade` | Scenarios | Stdout prefix |
+|---|---:|---:|---|---:|---|
+| `hw_repeat_1` | 0 | 11.81 | True / False | 36 | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 ...` |
+| `hw_repeat_2` | 0 | 11.97 | True / False | 36 | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 ...` |
+| `hw_repeat_3` | 0 | 12.33 | True / False | 36 | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 ...` |
+| `warp` pixel run | 0 | 78.55 | True / False | 36 | `TheStarsBenchmark complete: mode=custom scenarios=36/36 referenceGrade=0 ...` |
+
+All runs created `0` files in their isolated `APPDATA` and `0` files in their CWD (`app=0 cwd=0` measured for all 4). Variant cross-process pixel SHA-256 equality: repeat 2 == repeat 1 on `36/36`, repeat 3 == repeat 1 on `36/36`. Pack walls: hardware `27.24s`, WARP `26.92s`; compare walls: AMD vs E0 `69.83s`, WARP vs E0 `64.39s`.
+
+#### Pixel Comparison and Numerical Difference Explanation (Same-Driver Baseline vs Variant)
+
+- AMD: `18/36` bit-identical = `18/18` Classic bit-identical and `0/18` SoftHdr bit-identical. Worst SoftHdr `maxAbsDiffByte = 2` (`/255`), `worstMeanAbsDiffByte = 0.000230356` bytes, `worstRmsByte = 0.015388` byte units. Max changed-pixel fraction across AMD scenarios = `0.000557485` (`0.05575%` of pixels; `>= 99.944%` pixels identical in every scenario).
+- WARP: `18/36` bit-identical = `18/18` Classic bit-identical and `0/18` SoftHdr bit-identical. Worst `maxAbsDiffByte = 2`, `worstMeanAbsDiffByte = 0.000237590`, `worstRmsByte = 0.015611`. Max changed-pixel fraction = `0.000570988` (`0.05710%`).
+- Exact aggregate nonzero RGB signed-diff channel-sample histogram across all 36 scenarios: AMD `{-1: 14486, -2: 181}` (`0` positive diffs); WARP `{-1: 15086, -2: 188}` (`0` positive diffs).
+- Explanation: UV (`position.xy * InvScreenSize` at mip 0) and `linearSampler` are identical between old Upscale pass and new SoftComposite sample. What changed is removing one intermediate write+read of the bilinearly interpolated bloom into a full-resolution `R11G11B10_FLOAT` (5-bit mantissa) render target before composite: new SoftComposite bilinearly interpolates half-res `R11G11B10_FLOAT` bloom texels directly and combines with star HDR before intensity multiply/ACES/sRGB; old path rounded that interpolated value into a second `R11G11B10_FLOAT` storage step at full-res dimensions and sampled it again. Hardware fixed-point bilinear weight quantization also depends on source texture dimensions. The tiny bloom-value rounding shift produces at most `2/255` 8-bit sRGB steps on `<= 0.057%` of bloom-halo pixels (all measured diffs negative `-1`/`-2`; exact split between R11G11B10 write rounding and fixed-point bilinear weight rounding not separately isolated). Variant is deterministic (`36/36` pixels bit-identical across 3 separate AMD processes). Classic code untouched -> `18/18` Classic scenarios `100%` bit-identical on both drivers.
+- Visual inspection via `ReadMediaFile` on 1440p SoftHdr: baseline hardware `2560x1440_bundled400k_softhdr_legacy.png` vs variant hardware `2560x1440_bundled400k_softhdr_legacy.png` — visually indistinguishable clean starfields on black, no visible halos/brightness shift/banding; also inspected variant hardware `2560x1440_proc500k_softhdr_angular.png` and variant WARP `2560x1440_bundled400k_softhdr_legacy.png` (`120,008` B, `2560x1440`) — clean crisp point stars, no artifacts. No unexplained image regression.
+
+#### Timing A/B Results (3 AMD Baseline Repeats vs 3 AMD Variant Repeats, 20 Warmup / 120 Measured Frames)
+
+- SoftHdr `gpuTotalMs` mean of run means averaged across 18 SoftHdr scenarios: E0 `0.692067` ms -> E1 `0.632405` ms; mean per-scenario gain `+9.4032%` (range `+4.0590%` to `+15.6641%`). Target 1440p SoftHdr mean gain = `+9.1044%` (range `+5.6916%` to `+14.8658%`). Minimum `gain/SE_diff` over all 18 SoftHdr scenarios = `21.97` (every SoftHdr GPU-total gain is `> 21.9x` the standard error of difference -> well beyond noise).
+- Composite pass alone mean: E0 `0.064594` ms -> E1 `0.065248` ms (mean per-scenario Composite gainPct `-1.334%` i.e. composite itself ~`+0.0007 ms` slower on average — expected since it absorbs the bloom sample), while total GPU time drops by approximately the whole removed Upscale pass cost (`Upscale` baseline means ~`0.0254` ms at 1080p, ~`0.044` ms at 1440p, ~`0.097` ms at 4K; measured absolute GPU total savings ~`0.028–0.032` ms at 1080p, `0.047–0.050` ms at 1440p, `0.099–0.103` ms at 4K).
+- Upscale pass in variant reports: `passGpu[4]` has `expectedActive=false`, `valid=false`, `sampleCount=0`, `samples.passGpuMs[4]=[]`, CSV `pass4_mean_ms` empty on SoftHdr (verified in CTest and installed benchmark smoke JSON).
+- CPU submit (`cpuSubmitMs`) raw means: Classic unchanged control mean base `0.01004` ms vs variant `0.01249` ms; SoftHdr mean base `0.01302` ms vs variant `0.01564` ms. Both Classic (unchanged code) and SoftHdr show the same `~+0.0025 ms` (~`2.5 µs`) session-level CPU-submit offset, so that micro-scale offset is not caused by E1.
+- Classic GPU control `gainPct`: 17 of 18 Classic scenarios in `[-1.68%, +0.61%]`; single outlier `1920x1080_proc50k_classic_legacy` (`+19.04%`) is the same baseline-outlier scenario from E0 (`E0` run1 mean `0.1209` ms vs runs 2/3 `0.1708`/`0.1745` ms). All 18 SoftHdr scenarios have positive GPU gain `>= +4.06%` and `gain/SE >= 22`.
+
+| SoftHdr Scenario ID | E0 GPU mean (ms) | E1 GPU mean (ms) | GPU gain (ms) | GPU gain % | gain/SE_diff | E0 Comp (ms) | E1 Comp (ms) | E0 Upscale mean (ms, removed) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `1920x1080_proc50k_softhdr_legacy` | 0.2238 | 0.1916 | 0.0322 | 14.38 | 30.01 | 0.0303 | 0.0313 | 0.0256 |
+| `1920x1080_proc50k_softhdr_angular` | 0.2215 | 0.1901 | 0.0313 | 14.15 | 57.33 | 0.0304 | 0.0309 | 0.0255 |
+| `1920x1080_proc500k_softhdr_legacy` | 0.7193 | 0.6878 | 0.0315 | 4.38 | 25.47 | 0.0297 | 0.0308 | 0.0253 |
+| `1920x1080_proc500k_softhdr_angular` | 0.7186 | 0.6894 | 0.0292 | 4.06 | 21.97 | 0.0297 | 0.0304 | 0.0254 |
+| `1920x1080_bundled400k_softhdr_legacy` | 0.6039 | 0.5746 | 0.0294 | 4.86 | 30.76 | 0.0300 | 0.0307 | 0.0254 |
+| `1920x1080_bundled400k_softhdr_angular` | 0.6034 | 0.5763 | 0.0271 | 4.49 | 50.07 | 0.0303 | 0.0303 | 0.0254 |
+| `2560x1440_proc50k_softhdr_legacy` | 0.3364 | 0.2876 | 0.0489 | 14.52 | 37.39 | 0.0528 | 0.0535 | 0.0435 |
+| `2560x1440_proc50k_softhdr_angular` | 0.3365 | 0.2865 | 0.0500 | 14.87 | 90.76 | 0.0527 | 0.0532 | 0.0461 |
+| `2560x1440_proc500k_softhdr_legacy` | 0.8224 | 0.7743 | 0.0481 | 5.85 | 34.38 | 0.0507 | 0.0519 | 0.0434 |
+| `2560x1440_proc500k_softhdr_angular` | 0.8223 | 0.7755 | 0.0468 | 5.69 | 43.99 | 0.0508 | 0.0528 | 0.0445 |
+| `2560x1440_bundled400k_softhdr_legacy` | 0.7197 | 0.6703 | 0.0494 | 6.86 | 22.63 | 0.0529 | 0.0526 | 0.0452 |
+| `2560x1440_bundled400k_softhdr_angular` | 0.7201 | 0.6709 | 0.0492 | 6.83 | 30.58 | 0.0531 | 0.0529 | 0.0448 |
+| `3840x2160_proc50k_softhdr_legacy` | 0.6393 | 0.5404 | 0.0989 | 15.47 | 62.85 | 0.1106 | 0.1132 | 0.0971 |
+| `3840x2160_proc50k_softhdr_angular` | 0.6405 | 0.5402 | 0.1003 | 15.66 | 72.95 | 0.1121 | 0.1119 | 0.0969 |
+| `3840x2160_proc500k_softhdr_legacy` | 1.1320 | 1.0324 | 0.0996 | 8.80 | 39.34 | 0.1114 | 0.1122 | 0.0967 |
+| `3840x2160_proc500k_softhdr_angular` | 1.1313 | 1.0287 | 0.1025 | 9.06 | 62.36 | 0.1114 | 0.1111 | 0.0957 |
+| `3840x2160_bundled400k_softhdr_legacy` | 1.0340 | 0.9341 | 0.0999 | 9.66 | 92.47 | 0.1119 | 0.1120 | 0.0968 |
+| `3840x2160_bundled400k_softhdr_angular` | 1.0320 | 0.9325 | 0.0996 | 9.65 | 72.29 | 0.1119 | 0.1130 | 0.0966 |
+
+#### Adjacent Checks, Cleanup, Preservation, and Verdict
+
+- Temp Release install (`rc=0`, temp prefix deleted): external `find_package` consumer cfg/build/run `rc=[0, 0, 0]`, exact stdout `'EXTERNAL_CONSUMER_OK catalogStars=50000 renderedFrameSeq=6 facePixels=262144\n'`, stderr `''`, CWD files `[]`. Installed `TheStarsGenerator --version` -> `rc=0`, `'TheStars Generator 0.1.0\n'`; installed generator `--smoke` (isolated smoke APPDATA and output paths) -> `rc=0`, exact `'smoke frames=5 clientWidth=1600 clientHeight=900 minClientWidth=1024 minClientHeight=640 resizeVerified=1 skyVisible=1 stars=109400 uiVerified=1 sessionVerified=1\n'`, smoke `activeCatalogPath` == install prefix `RealSky.bin` (`True`). Installed `TheStarsBenchmark --smoke` -> `16/16` `complete=True referenceGrade=False` and Soft `passGpu[4]` = `{'expectedActive': False, 'valid': False, 'sampleCount': 0}`.
+- Cleanup: `work/` now contains ONLY `build` (isolated build tree retained for E2+); all temporary CTest logs/JUnit/build logs (key results saved in `e1_test_and_factory_summary.json`), temp install prefix, consumer dirs, smoke dirs, isolated APPDATA/CWD dirs, raw capture staging dirs, and `build/e1_baseline_manifest_tmp.json` deleted. `__pycache__` under `tools/`/`tests/` = `0`. `build/e1_finalize_tmp.py` deleted.
+- Post-cleanup real APPDATA exact (`True`): `session.json` sha `43a08b7af9677957cbbfc0cf147bc16e8270297b70ab4840e3c3277f828fe66e` and `settings.json` sha `bbd0e9602e736af4b8d0f4e5ec406f9dffe132a232a0b6794d8811529292c43a` with exact sizes/mtimes. `GATES.md` sha256 `834538ebb328a71459b38d355b36334a189e8b954667a3c24a2edbee8e76ee16` unchanged. `HEAD` = `700c0bd11447475fdec3ca7ae422194011986ea8` (no commits, no pushes). E0 `build/optimization-ab/baseline/` retained byte/mtime untouched (`0` manifest mismatches).
+
+Retained intentional E1 audit files under `build/optimization-ab/experiments/e1/`:
+- `experiments/e1/adjacent_checks.json` — `899` bytes
+- `experiments/e1/e1_ab_analysis.json` — `186,274` bytes
+- `experiments/e1/e1_test_and_factory_summary.json` — `1,760` bytes
+- `experiments/e1/variant/` — `165` files, `34,488,292` bytes
+
+And inside `variant/`:
+- `variant/hardware/` — `85` files, `17,904,835` bytes
+- `variant/noise_summary.json` — `158,999` bytes
+- `variant/pixel_comparison_amd_vs_e0.json` — `28,681` bytes
+- `variant/pixel_comparison_warp_vs_e0.json` — `28,684` bytes
+- `variant/warp/` — `77` files, `16,367,093` bytes
+
+**Explicit E1 Verdict: ACCEPT** (retained uncommitted in working tree). Raw grounds: (1) GPU total improves beyond noise on `18/18` SoftHdr scenarios (`+4.06%` to `+15.66%`, mean `+9.40%`, 1440p mean `+9.10%`, minimum `gain/SE_diff = 21.97`); (2) image difference bounded at `2/255` max byte with tiny mean/RMS, Classic `18/18` bit-identical on AMD and WARP, explained by intermediate `R11G11B10_FLOAT` removal, variant bit-deterministic across 3 processes, and visually clean in inspected 1440p images; (3) focused and full Debug/Release CTests pass (`38/38` each), state restoration/zero allocation/native rollback pass with updated factory counts, and installed consumer and generator smoke checks pass.

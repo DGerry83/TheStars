@@ -57,6 +57,7 @@ cbuffer ClassicCompositeConstants : register(b0)
 Texture2D<float3> StarHDRTexture : register(t0);
 SamplerState linearSampler : register(s0);
 #ifdef THESTARS_LAYOUT_SOFT_COMPOSITE
+// Half-resolution blurred bloom (SoftTempTarget) sampled directly with the same linear sampler and UV (Upscale folded).
 Texture2D<float3> BloomTexture : register(t1);
 #endif
 
@@ -81,11 +82,11 @@ cbuffer SoftPrefilterConstants : register(b0)
 Texture2D<float3> StarHDRTexture : register(t0);
 SamplerState linearSampler : register(s0);
 
-#elif defined(THESTARS_LAYOUT_SOFT_BLUR) || defined(THESTARS_LAYOUT_SOFT_UPSCALE)
+#elif defined(THESTARS_LAYOUT_SOFT_BLUR)
 
 // SoftBlurConstants (PS b0, total size 16 bytes, one 16-byte register; 3 variables):
-//   offset 0: float2 TexelSize (8; 1/halfDims for BlurX/BlurY, 1/fullDims for Upscale UV scale)
-//   offset 8: float BloomSpread (4, (intensity/2)*0.65 for blur, 0 for upscale), float Pad (4) at 12
+//   offset 0: float2 TexelSize (8; 1/halfDims for BlurX/BlurY)
+//   offset 8: float BloomSpread (4, (intensity/2)*0.65 for blur), float Pad (4) at 12
 cbuffer SoftBlurConstants : register(b0)
 {
     float2 TexelSize : packoffset(c0.x);

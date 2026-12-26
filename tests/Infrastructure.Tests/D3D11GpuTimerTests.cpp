@@ -511,7 +511,7 @@ void RunUnitTimerTests(ID3D11Device* factoryDevice)
         Check(DeviceRefCount(factoryDevice) > deviceRefBefore,
               "timer holds preallocated query child COM references on device");
 
-        // First-frame deferred behavior & nonblocking polling on Soft all-6 passes.
+        // First-frame deferred behavior & nonblocking polling on Soft 5 active passes (Upscale folded).
         fake.ClockStepMs = 5.0;
         fake.NowMs = 1000.0;
         RunTimerFrame(timer, BloomMode::SoftHdr, 1);
@@ -523,8 +523,8 @@ void RunUnitTimerTests(ID3D11Device* factoryDevice)
               "first frame has invalid GPU timings because current slot never polled same frame");
         Check(fake.disjointBeginCount == 1 && fake.disjointEndCount == 1 && fake.OpenDisjointKey == -1,
               "frame 1 disjoint Begin/End balanced");
-        Check(fake.timestampEndCalls == 14 && fake.timestampBeginCalls == 0,
-              "Soft frame issues 14 End-only timestamp queries (12 pass + 2 total), zero timestamp Begin");
+        Check(fake.timestampEndCalls == 12 && fake.timestampBeginCalls == 0,
+              "Soft frame issues 12 End-only timestamp queries (10 active pass + 2 total; Upscale skipped), zero timestamp Begin");
         Check(fake.getDataCalls == 0, "frame 1 calls GetData zero times with empty pending ring");
 
         // Frame 2: slot 0 GetData disjoint S_FALSE -> no spin, stays pending, frame 2 issues into slot 1.
@@ -550,13 +550,20 @@ void RunUnitTimerTests(ID3D11Device* factoryDevice)
         bool allPassValid = true;
         for (std::size_t p = 0; p < kRenderPassCount; ++p)
         {
-            if (!snap3.PassGpuTimeValid[p]
+            if (p == static_cast<std::size_t>(RenderPass::Upscale))
+            {
+                if (snap3.PassGpuTimeValid[p] || snap3.PassGpuTimeMs[p] != 0.0)
+                {
+                    allPassValid = false;
+                }
+            }
+            else if (!snap3.PassGpuTimeValid[p]
                 || std::fabs(snap3.PassGpuTimeMs[p] - passMsValues[p]) > 1e-12)
             {
                 allPassValid = false;
             }
         }
-        Check(allPassValid, "all six Soft per-pass timings match exact scripted millisecond values");
+        Check(allPassValid, "five active Soft per-pass timings match exact scripted ms and folded Upscale invalid/zero");
         Check(snap3.FrameTimeValid && snap3.FrameTimeMs > 0.0 && snap3.FramesPerSecond > 0.0,
               "frame clock valid on third committed frame with monotonic dt");
         Check(fake.BalancedDisjoint(), "fake backend protocol checks clean through frame 3");
@@ -725,7 +732,7 @@ void RunUnitTimerTests(ID3D11Device* factoryDevice)
               "first 4 frames fill bounded in-flight ring of 4 slots");
         const std::size_t getBeforeSat = fake.getDataCalls;
         RunTimerFrame(timer, BloomMode::SoftHdr, 5);
-        Check(fake.disjointBeginCount == 4 && fake.disjointEndCount == 4 && fake.timestampEndCalls == 56,
+        Check(fake.disjointBeginCount == 4 && fake.disjointEndCount == 4 && fake.timestampEndCalls == 48,
               "saturated ring skips new GPU query issue on frame 5 (4*14 timestamp Ends only)");
         Check(fake.getDataCalls - getBeforeSat == 4, // 4 pending disjoint GetData polls, zero extra spin loops
               "saturated poll performs at most one nonblocking disjoint GetData per pending slot");
@@ -1234,7 +1241,7 @@ void RunIntegratedRendererTimerTests(ID3D11Device* device, ID3D11DeviceContext* 
     CheckPixelsEqual(pixelsA, pixelsB,
           "rendered pixel output bit-identical with active fake timing brackets vs normal renderer");
 
-    // SoftHdr all 6 passes + SoftHdr BloomIntensity==0 all 6 still applicable.
+    // SoftHdr 5 active passes (Upscale folded/inactive) + SoftHdr BloomIntensity==0 still 5 active.
     RenderSettings softSettings = TimingTestSettings(BloomMode::SoftHdr);
     const std::size_t issuedBeforeSoft = fake.IssuedFrameCount;
     const std::uint64_t softIssuedSeq = renderer->GetStatistics().FrameSequence + 1;
@@ -1249,15 +1256,19 @@ void RunIntegratedRendererTimerTests(ID3D11Device* device, ID3D11DeviceContext* 
     Check(softSnap.GpuTotalTimeValid && softSnap.GpuTimingsFrameSequence == softIssuedSeq,
           "Soft slot publishes GpuTimingsFrameSequence of its issuing Render frame");
     CheckNear(softSnap.GpuTotalTimeMs, 10.0, 1e-12, "Soft GPU total exact 10.0 ms");
-    bool allSixMatch = true;
+    bool allFiveMatchAndUpscaleInvalid = true;
     for (std::size_t p = 0; p < kRenderPassCount; ++p)
     {
-        if (!softSnap.PassGpuTimeValid[p] || std::fabs(softSnap.PassGpuTimeMs[p] - softMs[p]) > 1e-12)
+        if (p == static_cast<std::size_t>(RenderPass::Upscale))
         {
-            allSixMatch = false;
+            if (softSnap.PassGpuTimeValid[p] || softSnap.PassGpuTimeMs[p] != 0.0) allFiveMatchAndUpscaleInvalid = false;
+        }
+        else if (!softSnap.PassGpuTimeValid[p] || std::fabs(softSnap.PassGpuTimeMs[p] - softMs[p]) > 1e-12)
+        {
+            allFiveMatchAndUpscaleInvalid = false;
         }
     }
-    Check(allSixMatch, "SoftHdr all six per-pass timings valid and exact");
+    Check(allFiveMatchAndUpscaleInvalid, "SoftHdr five active per-pass timings valid/exact and Upscale invalid/zero");
 
     RenderSettings softZeroBloom = softSettings;
     softZeroBloom.BloomIntensity = 0.0F;
@@ -1269,13 +1280,14 @@ void RunIntegratedRendererTimerTests(ID3D11Device* device, ID3D11DeviceContext* 
                             UniformPassStarts(5000000ULL), PassSpansMs(softMs));
     Check(renderer->Render(cam, softZeroBloom, targetA).HasValue(), "Soft BloomIntensity=0 render B polls it");
     const RenderStatistics zeroBloomSnap = renderer->GetStatistics();
-    bool zeroBloomAllSix = true;
+    bool zeroBloomFiveActiveAndUpscaleInactive = true;
     for (std::size_t p = 0; p < kRenderPassCount; ++p)
     {
-        if (!zeroBloomSnap.PassGpuTimeValid[p]) zeroBloomAllSix = false;
+        const bool expectedValid = p != static_cast<std::size_t>(RenderPass::Upscale);
+        if (zeroBloomSnap.PassGpuTimeValid[p] != expectedValid) zeroBloomFiveActiveAndUpscaleInactive = false;
     }
-    Check(zeroBloomSnap.GpuTotalTimeValid && zeroBloomAllSix,
-          "SoftHdr BloomIntensity==0 still executes and marks all six declared passes valid");
+    Check(zeroBloomSnap.GpuTotalTimeValid && zeroBloomFiveActiveAndUpscaleInactive && zeroBloomSnap.PassGpuTimeMs[4] == 0.0,
+          "SoftHdr BloomIntensity==0 marks five remaining active passes valid and folded Upscale inactive/zero");
 
     // Simulated pre-pass Render failure (E_FAIL): statistics and timer queries completely untouched.
     {
@@ -1612,8 +1624,9 @@ void RunRealDeviceTimingValidation(D3D_DRIVER_TYPE driverType, const char* label
                     noteInvariant(std::isfinite(s.PassGpuTimeMs[p]) && s.PassGpuTimeMs[p] >= 0.0,
                         "passRange", frame, s);
                     const bool expectedActive = (bloom == BloomMode::SoftHdr)
-                        || p == static_cast<std::size_t>(RenderPass::StarSplat)
-                        || p == static_cast<std::size_t>(RenderPass::Composite);
+                        ? (p != static_cast<std::size_t>(RenderPass::Upscale))
+                        : (p == static_cast<std::size_t>(RenderPass::StarSplat)
+                            || p == static_cast<std::size_t>(RenderPass::Composite));
                     const bool maskOk = (s.GpuTimingsFrameSequence < minSourceSeq)
                         || (s.PassGpuTimeValid[p] == expectedActive
                             && (expectedActive || s.PassGpuTimeMs[p] == 0.0));

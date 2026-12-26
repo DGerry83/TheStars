@@ -6,6 +6,8 @@
 
 namespace TheStars
 {
+// RenderPass::Upscale is retained at value 4 for source compatibility; in folded SoftHdr it is inactive
+// (PassGpuTimeValid[4] == false and PassGpuTimeMs[4] == 0.0) because bloom is sampled directly in SoftComposite.
 enum class RenderPass : std::size_t
 {
     StarSplat = 0,
